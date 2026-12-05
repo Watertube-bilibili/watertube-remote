@@ -12,24 +12,17 @@
 </head>
 <body>
 <!--
-THESIS: Apple iOS 27 Spatial Liquid Glass remote desktop workbench uniting zero-install WebRTC P2P control, self-hosted signaling, and a draggable UU-style telemetry HUD in <500 KB, refusing neon-green dark clichés.
-OWN-WORLD: Luminous Pearl Ice (default) and Sapphire Twilight spatial meshes; refractive optical glass sheets with crisp top specular Fresnel rims, layered depth shadows, Apple Sapphire (#007AFF/#3898FF) state accents, tabular monospace telemetry, and uniform 1.75px stroke SVG icons.
-STORY: Host shares their 9-digit Device ID and passcode or starts desktop capture; Controller dials in or clicks a discovered LAN peer to enter an instant full-bleed P2P viewport governed by a draggable Liquid Glass HUD capsule.
-FIRST VIEWPORT: Top floating Liquid Glass capsule bar (brand, 4 tabs, server state, theme switch) above a balanced two-column glass deck (Left: Host Pass & share readiness; Right: Remote Dialer & LAN Radar).
-FORM: Operate-mode spatial desktop console (seed 418a484e, user-pinned iOS 27 Liquid Glass override).
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md
+THESIS: Apple iOS 26/27 disciplined Liquid Glass remote desktop workbench uniting zero-install WebRTC P2P control, self-hosted signaling, and a draggable UU-style telemetry HUD in <500 KB.
+OWN-WORLD: Clean architectural native content surfaces paired strictly with selective optical Liquid Glass on floating navigation capsules, HUD pills/popovers, and tactile spring ("duang") controls — zero frosted blur fog, zero glass abuse, zero green UI theme.
+STORY: Host shares their 9-digit Device ID and passcode or starts desktop capture; Controller dials in or clicks a discovered LAN peer to enter an instant full-bleed P2P viewport governed by a spring-physics Liquid Glass HUD capsule.
+FIRST VIEWPORT: Top floating optical Liquid Glass capsule bar (brand, 4-tab sliding droplet lens, server pill, theme switch) above a razor-sharp 1140px dual-pane opaque workbench.
+FORM: Operate-mode spatial desktop console (user-pinned Apple Liquid Glass with non-abuse discipline).
+FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.md.
 -->
 
-  <!-- Ambient Spatial Light Mesh (pure background depth, pointer-events none) -->
-  <div class="spatial-backdrop" aria-hidden="true">
-    <div class="orb orb-1"></div>
-    <div class="orb orb-2"></div>
-    <div class="orb orb-3"></div>
-  </div>
-
-  <!-- Top Floating Liquid Glass Capsule Bar -->
+  <!-- Top Floating Optical Liquid Glass Capsule Bar (Selective Layer: Tier 2) -->
   <header class="top-chrome">
-    <div class="glass-capsule nav-shell">
+    <div class="lg-capsule nav-shell">
       <div class="brand-lockup">
         <img src="./icon.svg" alt="WaterTube Remote" class="brand-logo" width="32" height="32" />
         <div class="brand-text">
@@ -39,19 +32,20 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       </div>
 
       <nav class="nav-tabs" aria-label="主导航">
-        <button type="button" class="nav-tab is-active" data-tab="connect">
+        <div class="nav-slider lg-droplet" id="nav-slider" aria-hidden="true"></div>
+        <button type="button" class="nav-tab lg-spring is-active" data-tab="connect">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="3"/><path d="M8 21h8M12 17v4"/></svg>
           <span>远程连接</span>
         </button>
-        <button type="button" class="nav-tab" data-tab="lan">
+        <button type="button" class="nav-tab lg-spring" data-tab="lan">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
           <span>局域网 · 唤醒</span>
         </button>
-        <button type="button" class="nav-tab" data-tab="server">
+        <button type="button" class="nav-tab lg-spring" data-tab="server">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/></svg>
           <span>自建服务器</span>
         </button>
-        <button type="button" class="nav-tab" data-tab="security">
+        <button type="button" class="nav-tab lg-spring" data-tab="security">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           <span>安全权限</span>
         </button>
@@ -62,9 +56,9 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
           <span class="status-dot" id="signal-dot"></span>
           <span class="mono-num" id="signal-status-text">连接信令中…</span>
         </div>
-        <button type="button" id="theme-toggle-btn" class="glass-icon-btn" title="切换冰川晨曦 / 深海星云" aria-label="切换主题">
+        <button type="button" id="theme-toggle-btn" class="glass-icon-btn lg-spring" title="切换明亮珠光 / 深海暗夜" aria-label="切换主题">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          <span id="theme-label">冰川</span>
+          <span id="theme-label">明亮</span>
         </button>
       </div>
     </div>
@@ -75,12 +69,12 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     <!-- TAB 1: Connect & Share -->
     <section class="tab-panel is-active" id="panel-connect" aria-label="远程连接">
       <div class="split-grid">
-        <!-- Left Glass Sheet: Host Identity -->
-        <article class="glass-sheet specular-track">
+        <!-- Left Native Surface Sheet: Host Identity (Tier 1: Zero Glass Abuse) -->
+        <article class="surface-card">
           <div class="sheet-head">
             <div>
               <h1 class="sheet-title">允许被远控</h1>
-              <p class="sheet-desc">分享本机设备码与动态密码，或用手机浏览器直接扫码/打开局域网地址控制。</p>
+              <p class="sheet-desc">分享本机设备码与动态密码，或用手机浏览器打开局域网地址直连。</p>
             </div>
             <span class="badge-chip" id="host-ready-badge">未开启共享源</span>
           </div>
@@ -118,11 +112,11 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
           </div>
 
           <div class="host-share-actions">
-            <button type="button" class="primary-sapphire-btn" id="start-host-share-btn">
+            <button type="button" class="primary-sapphire-btn lg-spring" id="start-host-share-btn">
               <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 2v10"/><path d="m17 7-5-5-5 5"/><rect x="3" y="14" width="18" height="7" rx="2"/></svg>
               <span id="start-host-share-text">开启桌面共享源（准备被控）</span>
             </button>
-            <button type="button" class="glass-btn" id="copy-lan-url-btn">
+            <button type="button" class="glass-btn lg-spring" id="copy-lan-url-btn">
               <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
               <span class="mono-num" id="lan-web-url">http://127.0.0.1:8787</span>
             </button>
@@ -130,17 +124,23 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
           <p class="hint-line" id="host-bridge-status">正在检测本机桌面输入与多屏桥接能力…</p>
         </article>
 
-        <!-- Right Glass Sheet: Remote Dialer & Online Peers -->
-        <article class="glass-sheet specular-track">
+        <!-- Right Native Surface Sheet: Remote Dialer & Online Peers -->
+        <article class="surface-card">
           <div class="sheet-head">
             <div>
               <h2 class="sheet-title">控制远程电脑</h2>
               <p class="sheet-desc">输入伙伴设备码建立 P2P 直连，或直接点击下方在线设备极速进入。</p>
             </div>
-            <button type="button" class="glass-mini-btn" id="loopback-test-btn" title="用本机作为演练目标快速体验远控界面">
-              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-              <span>本机回环演练</span>
-            </button>
+            <div class="head-mini-actions">
+              <button type="button" class="glass-mini-btn lg-spring" id="demo-hud-btn" title="免第二台设备直接体验远控桌面与液态玻璃悬浮球">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+                <span>预览悬浮球</span>
+              </button>
+              <button type="button" class="glass-mini-btn lg-spring" id="loopback-test-btn" title="用本机作为演练目标快速体验真实采集控制流">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                <span>本机回环演练</span>
+              </button>
+            </div>
           </div>
 
           <form id="connect-form" class="dialer-form">
@@ -160,7 +160,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
                 <button type="button" class="seg-btn is-selected" data-conn-mode="desktop">远程桌面</button>
                 <button type="button" class="seg-btn" data-conn-mode="terminal">仅远程终端</button>
               </div>
-              <button type="submit" class="primary-sapphire-btn" id="connect-submit-btn">
+              <button type="submit" class="primary-sapphire-btn lg-spring" id="connect-submit-btn">
                 <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
                 <span>建立 P2P 远控</span>
               </button>
@@ -173,7 +173,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
               <button type="button" class="glass-mini-btn" id="refresh-peers-btn">刷新</button>
             </div>
             <div id="online-peers-list" class="peer-list">
-              <div class="empty-state">暂无其他在线设备，可点击右上角“本机回环演练”立即体验完整 HUD 与控制流。</div>
+              <div class="empty-state">暂无其他在线设备，可点击“预览悬浮球”或“本机回环演练”直接体验完整远控界面。</div>
             </div>
           </div>
         </article>
@@ -183,20 +183,20 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     <!-- TAB 2: LAN Discovery & Wake-on-LAN -->
     <section class="tab-panel" id="panel-lan" aria-label="局域网与唤醒">
       <div class="split-grid">
-        <article class="glass-sheet specular-track">
+        <article class="surface-card">
           <div class="sheet-head">
             <div>
               <h2 class="sheet-title">局域网自动发现</h2>
               <p class="sheet-desc">同一子网内开启 WaterTube Remote 的电脑会自动出现在此处（UDP 8788）。</p>
             </div>
-            <button type="button" class="glass-mini-btn" id="refresh-lan-btn">扫描</button>
+            <button type="button" class="glass-mini-btn lg-spring" id="refresh-lan-btn">扫描</button>
           </div>
           <div id="lan-peers-list" class="peer-list">
             <div class="empty-state">正在监听局域网广播…</div>
           </div>
         </article>
 
-        <article class="glass-sheet specular-track">
+        <article class="surface-card">
           <div class="sheet-head">
             <div>
               <h2 class="sheet-title">网络唤醒开机 (WOL)</h2>
@@ -234,7 +234,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     <!-- TAB 3: Custom Signaling Server & STUN/TURN -->
     <section class="tab-panel" id="panel-server" aria-label="自建服务器">
       <div class="split-grid">
-        <article class="glass-sheet specular-track">
+        <article class="surface-card">
           <div class="sheet-head">
             <div>
               <h2 class="sheet-title">信令服务器设置</h2>
@@ -263,7 +263,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
               <button type="button" class="glass-btn" id="preset-rainyun-btn">填入雨云重庆节点</button>
               <button type="button" class="glass-btn" id="test-ice-btn">检测信令与 ICE 打洞</button>
             </div>
-            <p class="hint-line">提示：若使用 HTTPS 网页版（如 GitHub Pages），浏览器安全策略要求信令为 <code>wss://</code>；若连接 <code>ws://183.66.27.19:40767</code> 明文信令，请直接打开雨云节点网页或使用桌面端 / Android APP。</p>
+            <p class="hint-line">提示：HTTPS 网页版（如 GitHub Pages）需填 <code>wss://</code>；若使用雨云节点 <code>ws://183.66.27.19:40767/ws</code>，请直接用桌面端、Android APP 或打开雨云节点页面。</p>
 
             <div class="diag-box" id="diag-result-box">
               <div class="diag-line">信令延迟：<span class="mono-num" id="diag-ws-rtt">--</span></div>
@@ -272,7 +272,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
           </div>
         </article>
 
-        <article class="glass-sheet specular-track">
+        <article class="surface-card">
           <div class="sheet-head">
             <div>
               <h2 class="sheet-title">STUN / TURN 穿透节点与自建命令</h2>
@@ -301,7 +301,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 
     <!-- TAB 4: Host Security Permissions -->
     <section class="tab-panel" id="panel-security" aria-label="安全权限">
-      <article class="glass-sheet single-sheet specular-track">
+      <article class="surface-card single-sheet">
         <div class="sheet-head">
           <div>
             <h2 class="sheet-title">被控端安全与授权策略</h2>
@@ -350,21 +350,22 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     </section>
   </main>
 
-  <!-- Active Remote Desktop Session Viewport (Hidden until session active) -->
+  <!-- Active Remote Desktop Session Viewport (Hidden until session or Demo active) -->
   <section class="remote-stage is-hidden" id="remote-stage" aria-label="远程桌面视口">
     <div class="stage-canvas-wrap" id="stage-canvas-wrap">
       <div class="stream-transform" id="stream-transform">
         <video id="remote-video" autoplay playsinline muted></video>
+        <canvas id="demo-desktop-canvas" class="is-hidden" width="1280" height="720"></canvas>
         <canvas id="annotation-canvas"></canvas>
       </div>
       <div class="drop-overlay is-hidden" id="drop-overlay">
-        <div class="glass-sheet drop-card">松开鼠标即可通过 P2P 发送文件至被控电脑</div>
+        <div class="surface-card drop-card">松开鼠标即可通过 P2P 发送文件至被控电脑</div>
       </div>
     </div>
 
-    <!-- UU-Style Draggable Liquid Glass Capsule HUD -->
+    <!-- UU-Style Draggable Optical Liquid Glass Capsule HUD (Selective Layer: Tier 2) -->
     <div class="hud-anchor" id="hud-anchor">
-      <div class="glass-capsule hud-pill" id="hud-pill">
+      <div class="lg-capsule hud-pill" id="hud-pill">
         <button type="button" class="hud-drag-handle" id="hud-drag-handle" title="按住拖动悬浮球">
           <img src="./icon.svg" alt="" width="20" height="20" />
           <span class="hud-badge mono-num" id="hud-conn-type">P2P</span>
@@ -372,31 +373,31 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         </button>
 
         <div class="hud-quick-actions">
-          <button type="button" class="hud-btn" id="hud-expand-btn" title="画质与功能菜单">
+          <button type="button" class="hud-btn lg-spring" id="hud-expand-btn" title="画质与功能菜单">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span>调控</span>
           </button>
-          <button type="button" class="hud-btn" id="hud-files-btn" title="P2P 双向文件传输">
+          <button type="button" class="hud-btn lg-spring" id="hud-files-btn" title="P2P 双向文件传输">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
             <span>文件</span>
           </button>
-          <button type="button" class="hud-btn" id="hud-devtools-btn" title="远程终端与端口映射">
+          <button type="button" class="hud-btn lg-spring" id="hud-devtools-btn" title="远程终端与端口映射">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
             <span>终端</span>
           </button>
-          <button type="button" class="hud-btn" id="hud-gamepad-btn" title="虚拟键鼠 / WASD 悬浮盘">
+          <button type="button" class="hud-btn lg-spring" id="hud-gamepad-btn" title="虚拟键鼠 / WASD 悬浮盘">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg>
             <span>云键位</span>
           </button>
-          <button type="button" class="hud-btn is-danger" id="hud-disconnect-btn" title="断开连接">
+          <button type="button" class="hud-btn lg-spring is-danger" id="hud-disconnect-btn" title="断开连接">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             <span>断开</span>
           </button>
         </div>
       </div>
 
-      <!-- Expandable Liquid Glass HUD Popover -->
-      <div class="glass-sheet hud-popover is-hidden" id="hud-popover">
+      <!-- Expandable Optical Liquid Glass HUD Popover (Selective Layer: Tier 2) -->
+      <div class="lg-popover hud-popover is-hidden" id="hud-popover">
         <div class="popover-section">
           <div class="popover-label">画质档位</div>
           <div class="chip-group" id="quality-chips">
@@ -473,8 +474,8 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     <!-- Hidden mobile keyboard capture input -->
     <input type="text" id="mobile-kb-proxy" class="sr-only-input" aria-label="移动端键盘输入代理" />
 
-    <!-- Toggleable Translucent Liquid Glass Virtual Gamepad / WASD Pad -->
-    <div class="glass-sheet virtual-pad is-hidden" id="virtual-pad">
+    <!-- Toggleable Optical Liquid Glass Virtual Gamepad / WASD Pad (Selective Layer: Tier 2) -->
+    <div class="lg-popover virtual-pad is-hidden" id="virtual-pad">
       <div class="pad-header" id="virtual-pad-drag">
         <span>虚拟键鼠云键位</span>
         <button type="button" class="glass-mini-btn" id="close-pad-btn">关闭</button>
@@ -499,8 +500,8 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       </div>
     </div>
 
-    <!-- Slide-Over Liquid Glass Drawer: File Transfer & Terminal/Port Forwarding -->
-    <aside class="glass-sheet side-drawer is-hidden" id="side-drawer" aria-label="扩展工具抽屉">
+    <!-- Slide-Over Clean Inspector Drawer: File Transfer & Terminal/Port Forwarding (Tier 1) -->
+    <aside class="inspector-sheet side-drawer is-hidden" id="side-drawer" aria-label="扩展工具抽屉">
       <div class="drawer-head">
         <div class="segmented-control">
           <button type="button" class="seg-btn is-selected" data-drawer-tab="files">双向文件</button>
@@ -554,9 +555,10 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     </aside>
   </section>
 
-  <!-- Toast Notification Pill -->
-  <div class="glass-capsule toast-pill is-hidden" id="toast-pill" role="status" aria-live="polite"></div>
+  <!-- Toast Notification Pill (Selective Layer: Tier 2) -->
+  <div class="lg-capsule toast-pill is-hidden" id="toast-pill" role="status" aria-live="polite"></div>
 
+  <script src="./js/liquid-glass.js"></script>
   <script src="./js/webrtc.js"></script>
   <script src="./js/hud.js"></script>
   <script src="./js/app.js"></script>
