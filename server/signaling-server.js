@@ -5,6 +5,19 @@ const path = require('path');
 const crypto = require('crypto');
 const { TinyWebSocketServer } = require('./tiny-ws');
 const { HostBridge, sendWolPacket, getLanIpv4List, getLocalMacAddress } = require('./host-bridge');
+const { AutoUpdater, readPackageVersion } = require('./updater');
+
+const BATON_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const BATON_TTL_MS = 5 * 60 * 1000;
+
+function generateBatonCode(len = 6) {
+  let out = '';
+  const bytes = crypto.randomBytes(len);
+  for (let i = 0; i < len; i++) {
+    out += BATON_ALPHABET[bytes[i] % BATON_ALPHABET.length];
+  }
+  return out;
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -47,11 +60,21 @@ function createSignalingServer(options = {}) {
   const preferredPort = Number(options.port ?? process.env.PORT ?? 8787);
   const requiredToken = String(options.token ?? process.env.SIGNAL_TOKEN ?? '');
   const hostBridge = options.hostBridge || new HostBridge({ rootDir });
+  const appVersion = readPackageVersion(rootDir);
+  const updater = options.updater || new AutoUpdater({
+    rootDir,
+    currentVersion: appVersion,
+    feedUrl: options.updateFeedUrl,
+    onExit: () => {
+      try { hostBridge.dispose(); } catch {}
+    }
+  });
 
   // Signaling registries
-  const hosts = new Map();       // deviceId -> { deviceId, passcode, unattended, hostname, monitors, mac, ws, peerId }
-  const peers = new Map();       // peerId -> { peerId, ws, role, deviceId, authenticated }
-  const sessions = new Map();    // sessionId -> { sessionId, hostPeerId, ctrlPeerId, mode }
+  const hosts = new Map();       // deviceId -> { deviceId, passcode, unattended, hostname, monitors, mac, allowRelay, ws, peerId }
+  const peers = new Map();       // peerId -> { peerId, ws, isLoopback, authenticated, deviceId, hostname }
+  const sessions = new Map();    // sessionId -> { sessionId, hostPeerId, hostDeviceId, hostHostname, hostMonitors, ctrlPeerId, ctrlDeviceId, ctrlHostname, mode, relayChain }
+  const batons = new Map();      // batonCode -> { batonCode, sessionId, fromPeerId, fromDeviceId, fromHostname, targetDeviceId, hostPeerId, hostDeviceId, hostHostname, hostMonitors, mode, relayChain, note, expiresAt }
 
   const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
@@ -70,7 +93,7 @@ function createSignalingServer(options = {}) {
         JSON.stringify({
           ok: true,
           app: 'WaterTube Remote',
-          version: '1.0.0',
+          version: appVersion,
           hostname: os.hostname(),
           mac: getLocalMacAddress(),
           port: activePort,
@@ -206,6 +229,29 @@ function createSignalingServer(options = {}) {
     if (pathname === '/api/host/lan-peers' && req.method === 'GET') {
       return send({ ok: true, peers: hostBridge.getLanPeers() });
     }
+    if (pathname === '/api/host/update/status' && req.method === 'GET') {
+      return send(updater.getStatus());
+    }
+    if (pathname === '/api/host/update/check' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      return send(await updater.checkForUpdate({ feedUrl: body.feedUrl }));
+    }
+    if (pathname === '/api/host/update/download' && req.method === 'POST') {
+      return send(await updater.downloadUpdate());
+    }
+    if (pathname === '/api/host/update/prefs' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      return send(updater.setPrefs(body));
+    }
+    if (pathname === '/api/host/update/apply' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      const hasActive = Boolean(body.activeSession) || sessions.size > 0;
+      const result = updater.applyUpdate({
+        activeSession: hasActive,
+        allowExit: body.allowExit !== false
+      });
+      return send(result, result.ok ? 200 : 409);
+    }
     return send({ ok: false, error: 'Unknown host endpoint' }, 404);
   }
 
@@ -226,6 +272,7 @@ function createSignalingServer(options = {}) {
         hostname: h.hostname,
         monitors: h.monitors || [],
         mac: h.mac || '',
+        allowRelay: h.allowRelay !== false,
         online: true
       });
     }
@@ -234,6 +281,25 @@ function createSignalingServer(options = {}) {
         safeSend(p.ws, { type: 'peers-list', peers: list });
       }
     }
+  }
+
+  function purgeBatonsForSession(sessionId) {
+    for (const [code, b] of batons.entries()) {
+      if (b.sessionId === sessionId || b.expiresAt <= Date.now()) {
+        batons.delete(code);
+      }
+    }
+  }
+
+  function findOnlinePeerByDeviceId(deviceId) {
+    const clean = String(deviceId || '').replace(/\s+/g, '');
+    if (!clean) return null;
+    const regHost = hosts.get(clean);
+    if (regHost && peers.has(regHost.peerId)) return peers.get(regHost.peerId);
+    for (const p of peers.values()) {
+      if (p.authenticated && p.deviceId === clean) return p;
+    }
+    return null;
   }
 
   wss.on('connection', (ws, req, parsedUrl) => {
@@ -247,7 +313,8 @@ function createSignalingServer(options = {}) {
       ws,
       isLoopback,
       authenticated: initialAuth,
-      deviceId: null
+      deviceId: null,
+      hostname: os.hostname()
     };
     peers.set(peerId, peer);
 
@@ -291,13 +358,15 @@ function createSignalingServer(options = {}) {
             hosts.delete(peer.deviceId);
           }
           peer.deviceId = deviceId;
+          peer.hostname = String(msg.hostname || os.hostname());
           hosts.set(deviceId, {
             deviceId,
             passcode: String(msg.passcode || ''),
             unattended: String(msg.unattended || ''),
-            hostname: String(msg.hostname || os.hostname()),
+            hostname: peer.hostname,
             monitors: Array.isArray(msg.monitors) ? msg.monitors : [],
             mac: String(msg.mac || ''),
+            allowRelay: msg.allowRelay !== undefined ? Boolean(msg.allowRelay) : true,
             ws,
             peerId
           });
@@ -320,6 +389,7 @@ function createSignalingServer(options = {}) {
           if (msg.passcode !== undefined) h.passcode = String(msg.passcode);
           if (msg.unattended !== undefined) h.unattended = String(msg.unattended);
           if (msg.monitors !== undefined) h.monitors = msg.monitors;
+          if (msg.allowRelay !== undefined) h.allowRelay = Boolean(msg.allowRelay);
           broadcastPeersList();
           break;
         }
@@ -332,6 +402,7 @@ function createSignalingServer(options = {}) {
               hostname: h.hostname,
               monitors: h.monitors || [],
               mac: h.mac || '',
+              allowRelay: h.allowRelay !== false,
               online: true
             });
           }
@@ -354,12 +425,34 @@ function createSignalingServer(options = {}) {
             safeSend(ws, { type: 'connect-rejected', targetId, reason: '连接密码错误' });
             return;
           }
+          if (msg.ctrlDeviceId && !peer.deviceId) {
+            peer.deviceId = String(msg.ctrlDeviceId).replace(/\s+/g, '');
+          }
+          if (msg.ctrlHostname) {
+            peer.hostname = String(msg.ctrlHostname);
+          }
           const sessionId = crypto.randomBytes(8).toString('hex');
+          const initialChain = [
+            {
+              peerId,
+              deviceId: peer.deviceId || peerId.slice(0, 9),
+              hostname: peer.hostname || '控制端',
+              hop: 1,
+              ts: Date.now()
+            }
+          ];
           sessions.set(sessionId, {
             sessionId,
             hostPeerId: hostEntry.peerId,
+            hostDeviceId: hostEntry.deviceId,
+            hostHostname: hostEntry.hostname,
+            hostMonitors: hostEntry.monitors || [],
             ctrlPeerId: peerId,
-            mode: msg.mode || 'desktop'
+            ctrlDeviceId: peer.deviceId || '',
+            ctrlHostname: peer.hostname || '控制端',
+            mode: msg.mode || 'desktop',
+            allowRelay: hostEntry.allowRelay !== false,
+            relayChain: initialChain
           });
           safeSend(ws, {
             type: 'connect-accepted',
@@ -367,15 +460,232 @@ function createSignalingServer(options = {}) {
             targetId,
             hostPeerId: hostEntry.peerId,
             hostname: hostEntry.hostname,
-            monitors: hostEntry.monitors || []
+            monitors: hostEntry.monitors || [],
+            mode: msg.mode || 'desktop',
+            allowRelay: hostEntry.allowRelay !== false,
+            relayChain: initialChain
           });
           safeSend(hostEntry.ws, {
             type: 'incoming-session',
             sessionId,
             ctrlPeerId: peerId,
             mode: msg.mode || 'desktop',
+            relayChain: initialChain,
             isLoopbackPair: hostEntry.peerId === peerId || (peer.isLoopback && peers.get(hostEntry.peerId)?.isLoopback)
           });
+          break;
+        }
+
+        case 'relay-handoff': {
+          const sess = sessions.get(msg.sessionId);
+          if (!sess || sess.ctrlPeerId !== peerId) {
+            safeSend(ws, { type: 'relay-error', error: '当前控制会话无效或已结束' });
+            return;
+          }
+          const hostEntry = hosts.get(sess.hostDeviceId);
+          const hostAllows = hostEntry ? hostEntry.allowRelay !== false : sess.allowRelay !== false;
+          if (!hostAllows) {
+            safeSend(ws, { type: 'relay-error', error: '被控端已关闭接力远控授权' });
+            return;
+          }
+          const targetId = String(msg.targetDeviceId || '').replace(/\s+/g, '');
+          const targetPeer = findOnlinePeerByDeviceId(targetId);
+          if (!targetPeer) {
+            safeSend(ws, { type: 'relay-error', error: '目标接收设备未在线，可改用“生成一次性接力码”传递' });
+            return;
+          }
+          if (targetPeer.peerId === peerId) {
+            safeSend(ws, { type: 'relay-error', error: '不能把控制权接力给自己' });
+            return;
+          }
+          const batonCode = generateBatonCode(6);
+          batons.set(batonCode, {
+            batonCode,
+            sessionId: sess.sessionId,
+            fromPeerId: peerId,
+            fromDeviceId: peer.deviceId || peerId.slice(0, 9),
+            fromHostname: peer.hostname || sess.ctrlHostname || '上一棒控制端',
+            targetDeviceId: targetId,
+            hostPeerId: sess.hostPeerId,
+            hostDeviceId: sess.hostDeviceId,
+            hostHostname: sess.hostHostname,
+            hostMonitors: sess.hostMonitors || [],
+            mode: sess.mode,
+            relayChain: sess.relayChain || [],
+            note: String(msg.note || ''),
+            expiresAt: Date.now() + BATON_TTL_MS
+          });
+          safeSend(targetPeer.ws, {
+            type: 'relay-offer',
+            batonCode,
+            fromDeviceId: peer.deviceId || peerId.slice(0, 9),
+            fromHostname: peer.hostname || sess.ctrlHostname || '伙伴电脑',
+            hostDeviceId: sess.hostDeviceId,
+            hostHostname: sess.hostHostname,
+            relayChain: sess.relayChain || [],
+            nextHop: (sess.relayChain || []).length + 1,
+            note: String(msg.note || '')
+          });
+          safeSend(ws, {
+            type: 'relay-sent',
+            batonCode,
+            targetDeviceId: targetId
+          });
+          break;
+        }
+
+        case 'relay-create-baton': {
+          const sess = sessions.get(msg.sessionId);
+          if (!sess || sess.ctrlPeerId !== peerId) {
+            safeSend(ws, { type: 'relay-error', error: '仅当前主控方可以发起接力交接' });
+            return;
+          }
+          const hostEntry = hosts.get(sess.hostDeviceId);
+          const hostAllows = hostEntry ? hostEntry.allowRelay !== false : sess.allowRelay !== false;
+          if (!hostAllows) {
+            safeSend(ws, { type: 'relay-error', error: '被控端未开启接力远控权限' });
+            return;
+          }
+          const batonCode = generateBatonCode(6);
+          batons.set(batonCode, {
+            batonCode,
+            sessionId: sess.sessionId,
+            fromPeerId: peerId,
+            fromDeviceId: peer.deviceId || peerId.slice(0, 9),
+            fromHostname: peer.hostname || sess.ctrlHostname || '控制端',
+            targetDeviceId: '',
+            hostPeerId: sess.hostPeerId,
+            hostDeviceId: sess.hostDeviceId,
+            hostHostname: sess.hostHostname,
+            hostMonitors: sess.hostMonitors || [],
+            mode: sess.mode,
+            relayChain: sess.relayChain || [],
+            note: String(msg.note || ''),
+            expiresAt: Date.now() + BATON_TTL_MS
+          });
+          safeSend(ws, {
+            type: 'relay-baton-created',
+            batonCode,
+            hostDeviceId: sess.hostDeviceId,
+            hostHostname: sess.hostHostname,
+            relayChain: sess.relayChain || [],
+            expiresInSec: Math.round(BATON_TTL_MS / 1000)
+          });
+          break;
+        }
+
+        case 'relay-accept': {
+          const code = String(msg.batonCode || '').trim().toUpperCase();
+          const baton = batons.get(code);
+          if (!baton || baton.expiresAt <= Date.now()) {
+            batons.delete(code);
+            safeSend(ws, { type: 'relay-error', error: '接力棒码无效或已过期' });
+            return;
+          }
+          if (msg.deviceId && !peer.deviceId) {
+            peer.deviceId = String(msg.deviceId).replace(/\s+/g, '');
+          }
+          if (msg.hostname) {
+            peer.hostname = String(msg.hostname);
+          }
+          if (baton.targetDeviceId && peer.deviceId && baton.targetDeviceId !== peer.deviceId) {
+            safeSend(ws, { type: 'relay-error', error: '该定向接力邀请不属于当前设备' });
+            return;
+          }
+          const oldSess = sessions.get(baton.sessionId);
+          const hostPeer = peers.get(baton.hostPeerId);
+          const hostEntry = hosts.get(baton.hostDeviceId);
+          if (!oldSess || !hostPeer) {
+            batons.delete(code);
+            safeSend(ws, { type: 'relay-error', error: '原远控会话或被控端已离线，无法接棒' });
+            return;
+          }
+          if (hostEntry && hostEntry.allowRelay === false) {
+            batons.delete(code);
+            safeSend(ws, { type: 'relay-error', error: '被控端已关闭接力远控权限' });
+            return;
+          }
+
+          batons.delete(code);
+          purgeBatonsForSession(baton.sessionId);
+          sessions.delete(baton.sessionId);
+
+          const nextChain = [
+            ...(baton.relayChain || []),
+            {
+              peerId,
+              deviceId: peer.deviceId || peerId.slice(0, 9),
+              hostname: peer.hostname || '接棒控制端',
+              hop: (baton.relayChain || []).length + 1,
+              ts: Date.now()
+            }
+          ];
+
+          const newSessionId = crypto.randomBytes(8).toString('hex');
+          sessions.set(newSessionId, {
+            sessionId: newSessionId,
+            hostPeerId: baton.hostPeerId,
+            hostDeviceId: baton.hostDeviceId,
+            hostHostname: baton.hostHostname,
+            hostMonitors: baton.hostMonitors || [],
+            ctrlPeerId: peerId,
+            ctrlDeviceId: peer.deviceId || '',
+            ctrlHostname: peer.hostname || '接棒控制端',
+            mode: baton.mode || 'desktop',
+            allowRelay: hostEntry ? hostEntry.allowRelay !== false : true,
+            relayChain: nextChain
+          });
+
+          const prevCtrl = peers.get(baton.fromPeerId);
+          if (prevCtrl) {
+            safeSend(prevCtrl.ws, {
+              type: 'relay-handed-off',
+              sessionId: baton.sessionId,
+              nextSessionId: newSessionId,
+              nextDeviceId: peer.deviceId || peerId.slice(0, 9),
+              nextHostname: peer.hostname || '伙伴电脑',
+              relayChain: nextChain
+            });
+          }
+
+          safeSend(ws, {
+            type: 'connect-accepted',
+            sessionId: newSessionId,
+            targetId: baton.hostDeviceId,
+            hostPeerId: baton.hostPeerId,
+            hostname: baton.hostHostname,
+            monitors: baton.hostMonitors || [],
+            mode: baton.mode || 'desktop',
+            allowRelay: hostEntry ? hostEntry.allowRelay !== false : true,
+            isRelayHandoff: true,
+            relayChain: nextChain
+          });
+
+          safeSend(hostPeer.ws, {
+            type: 'incoming-session',
+            sessionId: newSessionId,
+            ctrlPeerId: peerId,
+            mode: baton.mode || 'desktop',
+            isRelayHandoff: true,
+            relayChain: nextChain,
+            isLoopbackPair: baton.hostPeerId === peerId || (peer.isLoopback && hostPeer.isLoopback)
+          });
+          break;
+        }
+
+        case 'relay-decline': {
+          const code = String(msg.batonCode || '').trim().toUpperCase();
+          const baton = batons.get(code);
+          if (!baton) return;
+          batons.delete(code);
+          const fromPeer = peers.get(baton.fromPeerId);
+          if (fromPeer) {
+            safeSend(fromPeer.ws, {
+              type: 'relay-declined',
+              batonCode: code,
+              byHostname: peer.hostname || peer.deviceId || '对方'
+            });
+          }
           break;
         }
 
@@ -398,6 +708,7 @@ function createSignalingServer(options = {}) {
         case 'end-session': {
           const sess = sessions.get(msg.sessionId);
           if (!sess) return;
+          purgeBatonsForSession(sess.sessionId);
           const otherId = peerId === sess.ctrlPeerId ? sess.hostPeerId : sess.ctrlPeerId;
           const other = peers.get(otherId);
           if (other) safeSend(other.ws, { type: 'session-ended', sessionId: sess.sessionId });
@@ -494,6 +805,7 @@ function createSignalingServer(options = {}) {
       }
       for (const [sid, sess] of sessions.entries()) {
         if (sess.ctrlPeerId === peerId || sess.hostPeerId === peerId) {
+          purgeBatonsForSession(sid);
           const otherId = peerId === sess.ctrlPeerId ? sess.hostPeerId : sess.ctrlPeerId;
           const other = peers.get(otherId);
           if (other) safeSend(other.ws, { type: 'session-ended', sessionId: sid });
@@ -528,8 +840,15 @@ function createSignalingServer(options = {}) {
     server,
     wss,
     hostBridge,
+    updater,
     start(allowIncrement = false) {
-      return listenOnPort(preferredPort, allowIncrement);
+      return listenOnPort(preferredPort, allowIncrement).then((info) => {
+        if (options.autoCheckOnStart !== false && updater.prefs.autoCheck) {
+          const t = setTimeout(() => { updater.checkForUpdate().catch(() => {}); }, 2500);
+          if (t.unref) t.unref();
+        }
+        return info;
+      });
     },
     async stop() {
       wss.closeAll();

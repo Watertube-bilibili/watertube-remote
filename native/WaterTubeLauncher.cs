@@ -58,6 +58,9 @@ namespace WaterTubeLauncher
             _startupItem.Checked = IsAutoStartEnabled();
             _startupItem.Click += (s, e) => ToggleAutoStart();
 
+            var updateItem = new ToolStripMenuItem("检查更新");
+            updateItem.Click += (s, e) => OpenAppWindow("#update");
+
             var logItem = new ToolStripMenuItem("打开运行日志");
             logItem.Click += (s, e) =>
             {
@@ -71,6 +74,7 @@ namespace WaterTubeLauncher
             menu.Items.Add(copyItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(_startupItem);
+            menu.Items.Add(updateItem);
             menu.Items.Add(logItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
@@ -243,12 +247,17 @@ namespace WaterTubeLauncher
 
         public void OpenAppWindow()
         {
-            OpenBrowserWindow(_baseDir, _port);
+            OpenBrowserWindow(_baseDir, _port, "");
         }
 
-        public static void OpenBrowserWindow(string baseDir, int port)
+        public void OpenAppWindow(string hash)
         {
-            string url = "http://127.0.0.1:" + port + "/?mode=desktop";
+            OpenBrowserWindow(_baseDir, _port, hash);
+        }
+
+        public static void OpenBrowserWindow(string baseDir, int port, string hash = "")
+        {
+            string url = "http://127.0.0.1:" + port + "/?mode=desktop" + (hash ?? "");
             string browser = FindAppBrowser();
             if (browser != null)
             {

@@ -87,6 +87,7 @@ class HostBridge extends EventEmitter {
       allowFiles: true,
       allowTerminal: true,
       allowPortForward: true,
+      allowRelay: true,
       autoRestoreOnDisconnect: true
     };
     this._proc = null;

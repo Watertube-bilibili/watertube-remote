@@ -68,7 +68,9 @@
     const hudAnchor = document.getElementById('hud-anchor');
     const hudDrag = document.getElementById('hud-drag-handle');
     const hudPopover = document.getElementById('hud-popover');
+    const hudRelayPopover = document.getElementById('hud-relay-popover');
     const hudExpandBtn = document.getElementById('hud-expand-btn');
+    const hudRelayBtn = document.getElementById('hud-relay-btn');
     const virtualPad = document.getElementById('virtual-pad');
     const padDrag = document.getElementById('virtual-pad-drag');
     const stageWrap = document.getElementById('stage-canvas-wrap');
@@ -137,12 +139,25 @@
     }
 
     hudExpandBtn.addEventListener('click', () => {
+      if (hudRelayPopover) hudRelayPopover.classList.add('is-hidden');
       const opening = hudPopover.classList.contains('is-hidden');
       hudPopover.classList.toggle('is-hidden');
       if (opening && window.WaterTubeLiquidGlass) {
         window.WaterTubeLiquidGlass.springPop(hudPopover);
       }
     });
+
+    if (hudRelayBtn && hudRelayPopover) {
+      hudRelayBtn.addEventListener('click', () => {
+        hudPopover.classList.add('is-hidden');
+        const opening = hudRelayPopover.classList.contains('is-hidden');
+        hudRelayPopover.classList.toggle('is-hidden');
+        if (opening) {
+          if (opts.onRelayPopoverOpen) opts.onRelayPopoverOpen();
+          if (window.WaterTubeLiquidGlass) window.WaterTubeLiquidGlass.springPop(hudRelayPopover);
+        }
+      });
+    }
 
     document.getElementById('hud-gamepad-btn').addEventListener('click', () => {
       const opening = virtualPad.classList.contains('is-hidden');

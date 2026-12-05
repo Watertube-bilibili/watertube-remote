@@ -1110,6 +1110,144 @@ html[data-theme="pearl"] .remote-stage .lg-popover {
   grid-column: span 2;
 }
 
+/* Subtle Update Indicator Pill (Non-Nagging) */
+.update-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.update-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* Relay Claim Strip & Auto-Updater Progress */
+.relay-claim-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.relay-code-input {
+  flex: 1 1 180px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.update-prefs-list {
+  margin-top: 16px;
+}
+.update-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(260px, 100%);
+}
+.update-progress-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface-well);
+  overflow: hidden;
+}
+.update-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 160ms ease;
+}
+.update-pct {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+
+/* Relay HUD Popover & Chain */
+.relay-chain-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.relay-hop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface-well);
+  border: 1px solid var(--border-hairline);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.relay-hop-pill.is-current {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: transparent;
+}
+.relay-arrow {
+  color: var(--fg-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.relay-baton-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.relay-baton-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface-well);
+  border: 1px solid var(--border-hairline);
+}
+.baton-code-text {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--accent);
+}
+
+/* Incoming Relay Invite Floating Banner */
+.relay-invite-banner {
+  position: fixed;
+  right: 20px;
+  bottom: 24px;
+  z-index: 90;
+  width: min(360px, calc(100vw - 24px));
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.relay-invite-title {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+.relay-invite-sub {
+  font-size: 0.8125rem;
+  color: var(--fg-muted);
+}
+.relay-invite-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 /* Toast Notification Droplet Pill */
 .toast-pill {
   position: fixed;

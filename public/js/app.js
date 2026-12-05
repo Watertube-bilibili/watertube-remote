@@ -9,7 +9,8 @@
     customWs: 'wt_custom_ws',
     customToken: 'wt_custom_token',
     iceServers: 'wt_ice_servers',
-    wolDevices: 'wt_wol_devices'
+    wolDevices: 'wt_wol_devices',
+    recentPeers: 'wt_recent_peers'
   };
 
   function gen9Digits() {
@@ -64,15 +65,74 @@
   requestAnimationFrame(() => updateNavSlider(true));
   window.addEventListener('resize', () => updateNavSlider(true));
 
+  function activateTab(tabName) {
+    const targetBtn = document.querySelector(`.nav-tab[data-tab="${tabName}"]`);
+    if (!targetBtn) return;
+    document.querySelectorAll('.nav-tab').forEach((t) => t.classList.remove('is-active'));
+    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('is-active'));
+    targetBtn.classList.add('is-active');
+    document.getElementById(`panel-${tabName}`)?.classList.add('is-active');
+    targetBtn.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    updateNavSlider(false);
+  }
+
   document.querySelectorAll('.nav-tab').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      document.querySelectorAll('.nav-tab').forEach((t) => t.classList.remove('is-active'));
-      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('is-active'));
-      tab.classList.add('is-active');
-      document.getElementById(`panel-${tab.dataset.tab}`)?.classList.add('is-active');
-      updateNavSlider(false);
-    });
+    tab.addEventListener('click', () => activateTab(tab.dataset.tab));
   });
+
+  document.getElementById('update-nav-pill')?.addEventListener('click', () => activateTab('security'));
+
+  if (location.hash === '#update') {
+    requestAnimationFrame(() => activateTab('security'));
+  }
+
+  // Recent Peers History (zero forced login, purely localStorage)
+  function loadRecentPeers() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEYS.recentPeers) || '[]'); } catch { return []; }
+  }
+  function saveRecentPeer(deviceId, hostname) {
+    const clean = String(deviceId || '').replace(/\s+/g, '');
+    if (!clean) return;
+    const next = [{ deviceId: clean, hostname: hostname || clean, ts: Date.now() }]
+      .concat(loadRecentPeers().filter((p) => p.deviceId !== clean))
+      .slice(0, 5);
+    localStorage.setItem(STORAGE_KEYS.recentPeers, JSON.stringify(next));
+    renderRecentPeers();
+  }
+  function renderRecentPeers() {
+    const wrap = document.getElementById('recent-peers-wrap');
+    const box = document.getElementById('recent-peers-list');
+    if (!wrap || !box) return;
+    const list = loadRecentPeers();
+    wrap.classList.toggle('is-hidden', list.length === 0);
+    box.innerHTML = '';
+    list.forEach((p) => {
+      const row = document.createElement('div');
+      row.className = 'peer-row';
+      row.innerHTML = `
+        <div class="peer-meta">
+          <span class="peer-name">${escapeHtml(p.hostname || p.deviceId)}</span>
+          <span class="peer-sub mono-num">${formatDeviceId(p.deviceId)}</span>
+        </div>
+        <button type="button" class="glass-mini-btn">填入</button>
+      `;
+      row.querySelector('button').addEventListener('click', () => {
+        document.getElementById('target-id-input').value = formatDeviceId(p.deviceId);
+        document.getElementById('target-pass-input').focus();
+      });
+      box.appendChild(row);
+    });
+  }
+  document.getElementById('clear-recent-btn')?.addEventListener('click', () => {
+    localStorage.removeItem(STORAGE_KEYS.recentPeers);
+    renderRecentPeers();
+  });
+  renderRecentPeers();
+
+  let onlinePeersCache = [];
+  let demoRelayChain = [];
+  let activeRelayChain = [];
+  let pendingRelayOffer = null;
 
   // Local Host Identity
   let myDeviceId = localStorage.getItem(STORAGE_KEYS.deviceId) || gen9Digits();
@@ -143,6 +203,7 @@
     },
     onWelcome(msg) {
       if (msg.authenticated) {
+        const allowRelayEl = document.getElementById('perm-relay');
         rtc.sendSignal({
           type: 'register-host',
           deviceId: myDeviceId,
@@ -150,13 +211,16 @@
           unattended: myUnattended,
           hostname: localInfo.hostname,
           monitors: localInfo.monitors,
-          mac: localInfo.mac || ''
+          mac: localInfo.mac || '',
+          allowRelay: allowRelayEl ? allowRelayEl.checked : true
         });
         rtc.sendSignal({ type: 'list-peers' });
       }
     },
     onPeersList(peers) {
-      renderOnlinePeers(peers);
+      onlinePeersCache = Array.isArray(peers) ? peers : [];
+      renderOnlinePeers(onlinePeersCache);
+      renderRelayPopoverPeers();
     },
     onConnectRejected(reason) {
       showToast(reason);
@@ -171,6 +235,15 @@
     onSessionStarted(info) {
       document.getElementById('remote-stage').classList.remove('is-hidden');
       hud.setMonitors(info.monitors || []);
+      activeRelayChain = Array.isArray(info.relayChain) ? info.relayChain : [];
+      syncRelayBadgeAndChain(activeRelayChain);
+      renderRelayPopoverPeers();
+      if (info.targetId) {
+        saveRecentPeer(info.targetId, info.hostname || info.targetId);
+      }
+      if (info.isRelayHandoff) {
+        showToast(`已接住接力棒（第 ${activeRelayChain.length || 2} 棒）：${info.hostname || info.targetId}`);
+      }
       if (info.mode === 'terminal') {
         openDrawer('terminal');
       }
@@ -183,13 +256,44 @@
     onSessionEnded(prevRole) {
       if (prevRole === 'controller' || isDemoSession) {
         isDemoSession = false;
+        activeRelayChain = [];
+        demoRelayChain = [];
+        syncRelayBadgeAndChain([]);
         document.getElementById('remote-stage').classList.add('is-hidden');
         document.getElementById('remote-video').srcObject = null;
         document.getElementById('remote-video').classList.remove('is-hidden');
         document.getElementById('demo-desktop-canvas').classList.add('is-hidden');
         document.getElementById('side-drawer').classList.add('is-hidden');
         document.getElementById('virtual-pad').classList.add('is-hidden');
+        document.getElementById('hud-popover').classList.add('is-hidden');
+        document.getElementById('hud-relay-popover')?.classList.add('is-hidden');
+        document.getElementById('relay-baton-box')?.classList.add('is-hidden');
       }
+    },
+    onRelayOffer(offer) {
+      pendingRelayOffer = offer;
+      const banner = document.getElementById('relay-invite-banner');
+      document.getElementById('relay-invite-title').textContent =
+        `${offer.fromHostname || '伙伴电脑'} 正在把控制权接力给你（第 ${offer.nextHop || 2} 棒）`;
+      document.getElementById('relay-invite-sub').textContent =
+        `被控主机：${offer.hostHostname || offer.hostDeviceId} (${formatDeviceId(offer.hostDeviceId)})`;
+      banner.classList.remove('is-hidden');
+      if (window.WaterTubeLiquidGlass) window.WaterTubeLiquidGlass.springPop(banner);
+    },
+    onRelaySent(info) {
+      showToast(`已向设备 ${formatDeviceId(info.targetDeviceId)} 递出接力棒，等待对方接住…`);
+    },
+    onRelayBatonCreated(info) {
+      const box = document.getElementById('relay-baton-box');
+      document.getElementById('baton-code-value').textContent = info.batonCode;
+      box.classList.remove('is-hidden');
+      showToast(`一次性接力棒码已生成：${info.batonCode}`);
+    },
+    onRelayHandedOff(info) {
+      showToast(`控制权已成功接力给 ${info.nextHostname || formatDeviceId(info.nextDeviceId)}（共 ${(info.relayChain || []).length} 棒）`);
+    },
+    onRelayDeclined(info) {
+      showToast(`${info.byHostname || '对方'} 暂未接住接力棒，你的远控会话保持不断开`);
     },
     onHostSessionEnded() {
       if (localInfo.isLoopbackCaller) {
@@ -272,7 +376,13 @@
     }
   });
 
-  const hud = window.initWaterTubeHud(rtc, { onToast: showToast });
+  const hud = window.initWaterTubeHud(rtc, {
+    onToast: showToast,
+    onRelayPopoverOpen: () => {
+      renderRelayPopoverPeers();
+      syncRelayBadgeAndChain(isDemoSession ? demoRelayChain : activeRelayChain);
+    }
+  });
   rtc.setIceServers(loadIceServers());
 
   // Initialize server info + native monitors + optional server-provided TURN credentials
@@ -320,8 +430,10 @@
       } catch {
         document.getElementById('host-bridge-status').textContent = '原生 Win32 助手未启动，仅网页信号与媒体模式可用';
       }
+      await refreshUpdateStatus();
     } else {
       document.getElementById('host-bridge-status').textContent = '当前为浏览器控制端视图，可直接连接桌面端设备码。';
+      setWebOnlyUpdaterState();
     }
 
     const srvCfg = getActiveServerConfig();
@@ -372,7 +484,38 @@
     const targetId = document.getElementById('target-id-input').value.replace(/\s+/g, '');
     const passcode = document.getElementById('target-pass-input').value.trim();
     if (!targetId || !passcode) return;
-    rtc.sendSignal({ type: 'connect-request', targetId, passcode, mode: connMode });
+    rtc.sendSignal({
+      type: 'connect-request',
+      targetId,
+      passcode,
+      mode: connMode,
+      ctrlDeviceId: myDeviceId,
+      ctrlHostname: localInfo.hostname
+    });
+  });
+
+  document.getElementById('relay-claim-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const code = document.getElementById('relay-baton-input').value.trim().toUpperCase();
+    if (!code) return;
+    rtc.acceptRelayBaton(code, myDeviceId, localInfo.hostname);
+    document.getElementById('relay-baton-input').value = '';
+  });
+
+  document.getElementById('accept-relay-invite-btn')?.addEventListener('click', () => {
+    if (!pendingRelayOffer) return;
+    const baton = pendingRelayOffer.batonCode;
+    pendingRelayOffer = null;
+    document.getElementById('relay-invite-banner')?.classList.add('is-hidden');
+    rtc.acceptRelayBaton(baton, myDeviceId, localInfo.hostname);
+  });
+
+  document.getElementById('decline-relay-invite-btn')?.addEventListener('click', () => {
+    if (!pendingRelayOffer) return;
+    const baton = pendingRelayOffer.batonCode;
+    pendingRelayOffer = null;
+    document.getElementById('relay-invite-banner')?.classList.add('is-hidden');
+    rtc.declineRelayBaton(baton);
   });
 
   let isDemoSession = false;
@@ -448,28 +591,38 @@
 
   document.getElementById('demo-hud-btn')?.addEventListener('click', () => {
     isDemoSession = true;
+    demoRelayChain = [{ deviceId: myDeviceId, hostname: localInfo.hostname || '本机电脑', hop: 1 }];
+    activeRelayChain = demoRelayChain;
     renderDemoDesktopCanvas();
     document.getElementById('remote-video').classList.add('is-hidden');
     document.getElementById('demo-desktop-canvas').classList.remove('is-hidden');
     document.getElementById('remote-stage').classList.remove('is-hidden');
     const pop = document.getElementById('hud-popover');
+    document.getElementById('hud-relay-popover')?.classList.add('is-hidden');
     pop.classList.remove('is-hidden');
     if (window.WaterTubeLiquidGlass) window.WaterTubeLiquidGlass.springPop(pop);
     hud.setMonitors([
       { index: 0, width: 2560, height: 1440 },
       { index: 1, width: 1920, height: 1080 }
     ]);
+    syncRelayBadgeAndChain(demoRelayChain);
+    renderRelayPopoverPeers();
     hud.updateStats({ connMode: 'P2P 直连', rttMs: 4, fps: 144, mbps: '28.4' });
-    showToast('已进入悬浮球效果预览（点击“断开”返回主界面）');
+    showToast('已进入悬浮球效果预览（点击“接力”或“断开”）');
   });
 
   document.getElementById('hud-disconnect-btn').addEventListener('click', () => {
     if (isDemoSession) {
       isDemoSession = false;
+      demoRelayChain = [];
+      activeRelayChain = [];
+      syncRelayBadgeAndChain([]);
       document.getElementById('remote-stage').classList.add('is-hidden');
       document.getElementById('remote-video').classList.remove('is-hidden');
       document.getElementById('demo-desktop-canvas').classList.add('is-hidden');
       document.getElementById('hud-popover').classList.add('is-hidden');
+      document.getElementById('hud-relay-popover')?.classList.add('is-hidden');
+      document.getElementById('relay-baton-box')?.classList.add('is-hidden');
     }
   });
 
@@ -479,7 +632,114 @@
     if (!rtc.localStream && connMode === 'desktop') {
       try { await rtc.startLocalCapture(); } catch {}
     }
-    rtc.sendSignal({ type: 'connect-request', targetId: myDeviceId, passcode: myPasscode, mode: connMode });
+    rtc.sendSignal({
+      type: 'connect-request',
+      targetId: myDeviceId,
+      passcode: myPasscode,
+      mode: connMode,
+      ctrlDeviceId: myDeviceId,
+      ctrlHostname: localInfo.hostname
+    });
+  });
+
+  function syncRelayBadgeAndChain(chain) {
+    const badge = document.getElementById('hud-relay-badge');
+    const chainBox = document.getElementById('relay-chain-view');
+    const prevBtn = document.getElementById('relay-return-prev-btn');
+    const list = Array.isArray(chain) ? chain : [];
+
+    if (badge) {
+      badge.classList.toggle('is-hidden', list.length === 0);
+      if (list.length > 0) badge.textContent = `第 ${list.length} 棒`;
+    }
+    if (prevBtn) {
+      prevBtn.classList.toggle('is-hidden', list.length < 2);
+    }
+    if (!chainBox) return;
+    chainBox.innerHTML = '';
+    if (list.length === 0) {
+      chainBox.innerHTML = '<span class="relay-hop-pill is-current">第 1 棒 · 本机主控</span>';
+      return;
+    }
+    list.forEach((entry, idx) => {
+      if (idx > 0) {
+        const arr = document.createElement('span');
+        arr.className = 'relay-arrow';
+        arr.textContent = '→';
+        chainBox.appendChild(arr);
+      }
+      const pill = document.createElement('span');
+      pill.className = 'relay-hop-pill' + (idx === list.length - 1 ? ' is-current' : '');
+      pill.textContent = `第 ${entry.hop || idx + 1} 棒 · ${entry.hostname || formatDeviceId(entry.deviceId)}`;
+      chainBox.appendChild(pill);
+    });
+  }
+
+  function renderRelayPopoverPeers() {
+    const box = document.getElementById('relay-peers-list');
+    if (!box) return;
+    const list = isDemoSession
+      ? [
+          { deviceId: '610293847', hostname: '伙伴电脑 B (演练)' },
+          { deviceId: '904817263', hostname: '伙伴电脑 C (演练)' }
+        ]
+      : onlinePeersCache.filter((p) => p.deviceId !== myDeviceId);
+
+    if (list.length === 0) {
+      box.innerHTML = '<div class="empty-state">当前没有其他在线设备，可点击下方“生成接力棒码”把 6 位短码发给好友电脑接棒。</div>';
+      return;
+    }
+    box.innerHTML = '';
+    list.forEach((p) => {
+      const row = document.createElement('div');
+      row.className = 'peer-row';
+      row.innerHTML = `
+        <div class="peer-meta">
+          <span class="peer-name">${escapeHtml(p.hostname || p.deviceId)}</span>
+          <span class="peer-sub mono-num">${formatDeviceId(p.deviceId)}</span>
+        </div>
+        <button type="button" class="glass-mini-btn">传棒</button>
+      `;
+      row.querySelector('button').addEventListener('click', () => {
+        if (isDemoSession) {
+          demoRelayChain.push({ deviceId: p.deviceId, hostname: p.hostname, hop: demoRelayChain.length + 1 });
+          syncRelayBadgeAndChain(demoRelayChain);
+          showToast(`演练接力完成：当前第 ${demoRelayChain.length} 棒（${p.hostname}）`);
+        } else {
+          rtc.requestRelayHandoff(p.deviceId, '');
+        }
+      });
+      box.appendChild(row);
+    });
+  }
+
+  document.getElementById('relay-return-prev-btn')?.addEventListener('click', () => {
+    const list = isDemoSession ? demoRelayChain : activeRelayChain;
+    if (list.length < 2) return;
+    const prevHop = list[list.length - 2];
+    if (isDemoSession) {
+      demoRelayChain.push({ deviceId: prevHop.deviceId, hostname: prevHop.hostname, hop: demoRelayChain.length + 1 });
+      syncRelayBadgeAndChain(demoRelayChain);
+      showToast(`已回传上一棒：${prevHop.hostname}（第 ${demoRelayChain.length} 棒）`);
+    } else {
+      rtc.requestRelayHandoff(prevHop.deviceId, '回传上一棒');
+    }
+  });
+
+  document.getElementById('create-baton-btn')?.addEventListener('click', () => {
+    if (isDemoSession) {
+      const code = 'WT' + Math.random().toString(36).slice(2, 6).toUpperCase();
+      document.getElementById('baton-code-value').textContent = code;
+      document.getElementById('relay-baton-box')?.classList.remove('is-hidden');
+      showToast(`演练接力棒码已生成：${code}`);
+    } else {
+      rtc.createRelayBaton('');
+    }
+  });
+
+  document.getElementById('copy-baton-btn')?.addEventListener('click', () => {
+    const code = document.getElementById('baton-code-value').textContent;
+    if (code) navigator.clipboard?.writeText(code).then(() => showToast('已复制 6 位接力棒码'));
   });
 
   document.getElementById('refresh-peers-btn').addEventListener('click', () => {
@@ -688,21 +948,169 @@
     allowFiles: 'perm-files',
     allowTerminal: 'perm-terminal',
     allowPortForward: 'perm-tunnel',
+    allowRelay: 'perm-relay',
     autoRestoreOnDisconnect: 'perm-restore'
   };
   function syncPermissionCheckboxes(perms) {
     if (!perms) return;
     Object.keys(permIds).forEach((k) => {
       const el = document.getElementById(permIds[k]);
-      if (el) el.checked = Boolean(perms[k]);
+      if (el && perms[k] !== undefined) el.checked = Boolean(perms[k]);
     });
   }
   Object.keys(permIds).forEach((k) => {
-    document.getElementById(permIds[k]).addEventListener('change', async (e) => {
+    document.getElementById(permIds[k])?.addEventListener('change', async (e) => {
       if (!localInfo.isLoopbackCaller) return showToast('仅桌面端本机可更改被控端安全策略');
       try {
         await hostApi('/api/host/permissions', { [k]: e.target.checked });
+        if (k === 'allowRelay') {
+          rtc.sendSignal({ type: 'update-host', allowRelay: e.target.checked });
+        }
         showToast('安全策略已更新');
+      } catch {}
+    });
+  });
+
+  // Non-Nagging Auto-Updater UI
+  let updatePollTimer = null;
+  function setWebOnlyUpdaterState() {
+    const verEl = document.getElementById('update-version-badge');
+    const latestEl = document.getElementById('update-latest-version');
+    const badge = document.getElementById('update-status-badge');
+    const notes = document.getElementById('update-notes-line');
+    if (verEl) verEl.textContent = 'Web';
+    if (latestEl) latestEl.textContent = '实时最新';
+    if (badge) badge.textContent = '网页控制端';
+    if (notes) notes.textContent = '当前在网页控制端运行，刷新页面即可保持最新；桌面客户端支持静默后台自动更新与本地覆盖安装。';
+    const checkBtn = document.getElementById('check-update-btn');
+    if (checkBtn) checkBtn.disabled = true;
+  }
+
+  function renderUpdateState(st) {
+    if (!st) return;
+    const verBadge = document.getElementById('update-version-badge');
+    const statusBadge = document.getElementById('update-status-badge');
+    const latestEl = document.getElementById('update-latest-version');
+    const progRow = document.getElementById('update-progress-row');
+    const progFill = document.getElementById('update-progress-fill');
+    const progPct = document.getElementById('update-progress-pct');
+    const notesLine = document.getElementById('update-notes-line');
+    const dlBtn = document.getElementById('download-update-btn');
+    const applyBtn = document.getElementById('apply-update-btn');
+    const relLink = document.getElementById('release-page-link');
+    const navPill = document.getElementById('update-nav-pill');
+    const navText = document.getElementById('update-nav-text');
+
+    if (verBadge) verBadge.textContent = `v${st.currentVersion}`;
+    if (latestEl) latestEl.textContent = `v${st.latestVersion || st.currentVersion}`;
+    if (relLink && st.releaseUrl) relLink.href = st.releaseUrl;
+    if (st.prefs) {
+      const ac = document.getElementById('pref-auto-check');
+      const ad = document.getElementById('pref-auto-download');
+      if (ac) ac.checked = Boolean(st.prefs.autoCheck);
+      if (ad) ad.checked = Boolean(st.prefs.autoDownload);
+    }
+
+    const labelMap = {
+      idle: '待检查',
+      checking: '正在检查…',
+      'up-to-date': '已是最新版',
+      available: '发现新版本',
+      downloading: '后台下载中',
+      ready: '更新包就绪',
+      error: '检查失败'
+    };
+    if (statusBadge) {
+      statusBadge.textContent = labelMap[st.state] || st.state;
+      statusBadge.classList.toggle('is-live', st.state === 'available' || st.state === 'ready');
+    }
+
+    const showProg = st.state === 'downloading' || st.state === 'ready';
+    if (progRow) progRow.classList.toggle('is-hidden', !showProg);
+    if (progFill) progFill.style.width = `${st.progressPct || 0}%`;
+    if (progPct) progPct.textContent = `${st.progressPct || 0}%`;
+
+    if (dlBtn) dlBtn.classList.toggle('is-hidden', st.state !== 'available');
+    if (applyBtn) applyBtn.classList.toggle('is-hidden', st.state !== 'ready');
+
+    if (notesLine) {
+      if (st.error) {
+        notesLine.textContent = st.error;
+      } else if (st.state === 'ready') {
+        notesLine.textContent = `已下载 ${st.assetName}（100%），点击“静默覆盖并重启”即可自动更新当前安装目录。`;
+      } else if (st.state === 'available') {
+        notesLine.textContent = st.releaseNotes || `新版本 v${st.latestVersion} 已发布，点击“下载更新包”后台下载。`;
+      } else if (st.state === 'up-to-date') {
+        notesLine.textContent = `当前 v${st.currentVersion} 已是最新版本，安静待命中。`;
+      }
+    }
+
+    if (navPill && navText) {
+      const hasNotice = st.state === 'available' || st.state === 'ready' || st.state === 'downloading';
+      navPill.classList.toggle('is-hidden', !hasNotice);
+      navText.textContent = st.state === 'ready' ? '新版本就绪' : st.state === 'downloading' ? `下载 ${st.progressPct || 0}%` : `v${st.latestVersion} 可用`;
+    }
+
+    if (st.state === 'downloading' && !updatePollTimer) {
+      updatePollTimer = setInterval(refreshUpdateStatus, 700);
+    } else if (st.state !== 'downloading' && updatePollTimer) {
+      clearInterval(updatePollTimer);
+      updatePollTimer = null;
+    }
+  }
+
+  async function refreshUpdateStatus() {
+    if (!localInfo.isLoopbackCaller) return;
+    try {
+      const st = await hostApi('/api/host/update/status');
+      renderUpdateState(st);
+    } catch {}
+  }
+
+  document.getElementById('check-update-btn')?.addEventListener('click', async () => {
+    if (!localInfo.isLoopbackCaller) return;
+    renderUpdateState({ ...(await hostApi('/api/host/update/status').catch(() => ({}))), state: 'checking' });
+    try {
+      const st = await hostApi('/api/host/update/check', {});
+      renderUpdateState(st);
+      if (st.state === 'up-to-date') showToast(`已是最新版本 v${st.currentVersion}`);
+      else if (st.state === 'available') showToast(`发现新版本 v${st.latestVersion}`);
+    } catch (err) {
+      showToast('检查更新失败：' + err.message);
+    }
+  });
+
+  document.getElementById('download-update-btn')?.addEventListener('click', async () => {
+    if (!localInfo.isLoopbackCaller) return;
+    try {
+      const st = await hostApi('/api/host/update/download', {});
+      renderUpdateState(st);
+      if (st.state === 'ready') showToast('新版本下载完成，可随时静默更新');
+    } catch (err) {
+      showToast('下载失败：' + err.message);
+    }
+  });
+
+  document.getElementById('apply-update-btn')?.addEventListener('click', async () => {
+    if (!localInfo.isLoopbackCaller) return;
+    try {
+      const r = await hostApi('/api/host/update/apply', { activeSession: Boolean(rtc.sessionId) });
+      showToast(r.message || '正在应用更新…');
+    } catch (err) {
+      showToast('无法立即应用更新，请先断开当前远控会话');
+    }
+  });
+
+  ['pref-auto-check', 'pref-auto-download'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('change', async () => {
+      if (!localInfo.isLoopbackCaller) return;
+      try {
+        const st = await hostApi('/api/host/update/prefs', {
+          autoCheck: document.getElementById('pref-auto-check').checked,
+          autoDownload: document.getElementById('pref-auto-download').checked
+        });
+        renderUpdateState(st);
+        showToast('更新偏好已保存');
       } catch {}
     });
   });

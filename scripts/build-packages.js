@@ -3,6 +3,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const root = path.resolve(__dirname, '..');
+const appVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version || '1.1.0';
 const distDir = path.join(root, 'dist');
 const nativeDir = path.join(root, 'native');
 
@@ -96,8 +97,8 @@ fs.writeFileSync(
   <key>CFBundleName</key><string>WaterTube Remote</string>
   <key>CFBundleDisplayName</key><string>WaterTube Remote</string>
   <key>CFBundleIdentifier</key><string>com.watertube.remote</string>
-  <key>CFBundleVersion</key><string>1.0.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0.0</string>
+  <key>CFBundleVersion</key><string>${appVersion}</string>
+  <key>CFBundleShortVersionString</key><string>${appVersion}</string>
   <key>CFBundleExecutable</key><string>WaterTubeRemote</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>

@@ -5,15 +5,33 @@ const path = require('path');
 const http = require('http');
 const { HostBridge, buildWolPacket } = require('../server/host-bridge');
 const { createSignalingServer } = require('../server/signaling-server');
+const { AutoUpdater } = require('../server/updater');
+
+function httpRequest(url, method = 'GET', jsonBody = null) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = http.request(
+      {
+        hostname: u.hostname,
+        port: u.port,
+        path: u.pathname + u.search,
+        method,
+        headers: jsonBody ? { 'Content-Type': 'application/json' } : {}
+      },
+      (res) => {
+        let body = '';
+        res.on('data', (d) => (body += d));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
+      }
+    );
+    req.on('error', reject);
+    if (jsonBody) req.write(JSON.stringify(jsonBody));
+    req.end();
+  });
+}
 
 function httpGet(url) {
-  return new Promise((resolve, reject) => {
-    http.get(url, (res) => {
-      let body = '';
-      res.on('data', (d) => (body += d));
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }));
-    }).on('error', reject);
-  });
+  return httpRequest(url, 'GET');
 }
 
 function connectWs(url) {
@@ -155,6 +173,157 @@ function connectWs(url) {
     assert.strictEqual(received, 'WATERTUBE_OK');
     echoServer.close();
     console.log('   OK: TCP port-tunnel forwarding verified.');
+
+    console.log('6. Verifying Auto-Updater (mock release feed, SHA-256 download & active-session guard)...');
+    const mockPayload = Buffer.from('MZ-WATERTUBE-MOCK-SETUP-BINARY-999');
+    const mockServer = http.createServer((req, res) => {
+      if (req.url === '/releases/latest') {
+        const port = mockServer.address().port;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            tag_name: 'v9.9.9',
+            html_url: 'https://github.com/Watertube-bilibili/watertube-remote/releases/tag/v9.9.9',
+            body: 'Mock v9.9.9 update for automated test',
+            assets: [
+              {
+                name: 'WaterTube-Remote-Win64-Setup.exe',
+                size: mockPayload.length,
+                browser_download_url: `http://127.0.0.1:${port}/dl/WaterTube-Remote-Win64-Setup.exe`
+              }
+            ]
+          })
+        );
+        return;
+      }
+      if (req.url === '/dl/WaterTube-Remote-Win64-Setup.exe') {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(mockPayload.length) });
+        res.end(mockPayload);
+        return;
+      }
+      res.writeHead(404);
+      res.end('Not found');
+    });
+    await new Promise((r) => mockServer.listen(0, '127.0.0.1', r));
+    const mockFeedUrl = `http://127.0.0.1:${mockServer.address().port}/releases/latest`;
+    const tmpUpdRoot = path.join(root, 'dist', '_verify_updater_tmp');
+    fs.rmSync(tmpUpdRoot, { recursive: true, force: true });
+    fs.mkdirSync(tmpUpdRoot, { recursive: true });
+
+    const updater = new AutoUpdater({ rootDir: tmpUpdRoot, currentVersion: '1.1.0', platform: 'win32', feedUrl: mockFeedUrl });
+    const updSrv = createSignalingServer({ port: 0, rootDir: root, hostBridge: bridge, updater, autoCheckOnStart: false });
+    const updInfo = await updSrv.start(false);
+    const updBase = `http://127.0.0.1:${updInfo.port}`;
+    try {
+      const chk = JSON.parse((await httpRequest(`${updBase}/api/host/update/check`, 'POST', {})).body);
+      assert.strictEqual(chk.state, 'available');
+      assert.strictEqual(chk.latestVersion, '9.9.9');
+      assert.strictEqual(chk.assetName, 'WaterTube-Remote-Win64-Setup.exe');
+
+      const dl = JSON.parse((await httpRequest(`${updBase}/api/host/update/download`, 'POST', {})).body);
+      assert.strictEqual(dl.state, 'ready');
+      assert.strictEqual(dl.progressPct, 100);
+      assert(dl.sha256 && dl.sha256.length === 64, 'Missing SHA-256 checksum');
+      assert(fs.existsSync(dl.downloadedPath), 'Downloaded update binary missing on disk');
+
+      const blocked = await httpRequest(`${updBase}/api/host/update/apply`, 'POST', { activeSession: true });
+      assert.strictEqual(blocked.status, 409);
+      assert(JSON.parse(blocked.body).error.includes('绝不强行打断'));
+    } finally {
+      await updSrv.stop();
+      mockServer.close();
+      fs.rmSync(tmpUpdRoot, { recursive: true, force: true });
+    }
+    console.log('   OK: Auto-Updater check, download, SHA-256 & active-session guard verified.');
+
+    console.log('7. Verifying 3-Node Relay Handoff ("接力远控" A -> B -> C -> A, single-use baton & allowRelay guard)...');
+    const wsUrl = `ws://127.0.0.1:${info.port}/ws?token=wt-secret-token`;
+    const hostR = await connectWs(wsUrl);
+    await hostR.nextMsg();
+    hostR.send(JSON.stringify({ type: 'register-host', deviceId: '991100221', passcode: '123456', hostname: 'HOST-H', allowRelay: true, monitors }));
+    await hostR.nextMsg(); // host-registered
+    await hostR.nextMsg(); // peers-list
+
+    const ctrlA = await connectWs(wsUrl);
+    await ctrlA.nextMsg();
+    ctrlA.send(JSON.stringify({ type: 'register-host', deviceId: '991100222', passcode: '111111', hostname: 'CTRL-A', monitors }));
+    await ctrlA.nextMsg(); // host-registered
+
+    const ctrlB = await connectWs(wsUrl);
+    await ctrlB.nextMsg();
+    ctrlB.send(JSON.stringify({ type: 'register-host', deviceId: '991100223', passcode: '222222', hostname: 'CTRL-B', monitors }));
+    await ctrlB.nextMsg(); // host-registered
+
+    const ctrlC = await connectWs(wsUrl);
+    await ctrlC.nextMsg();
+    ctrlC.send(JSON.stringify({ type: 'register-host', deviceId: '991100224', passcode: '333333', hostname: 'CTRL-C', monitors }));
+    await ctrlC.nextMsg(); // host-registered
+
+    // Helper to wait for a specific message type (skipping broadcast peers-list)
+    async function nextOfType(ws, expectedType) {
+      for (let i = 0; i < 12; i++) {
+        const m = await ws.nextMsg();
+        if (m.type === expectedType) return m;
+      }
+      throw new Error(`Did not receive ${expectedType}`);
+    }
+
+    // A connects to H
+    ctrlA.send(JSON.stringify({ type: 'connect-request', targetId: '991100221', passcode: '123456', ctrlDeviceId: '991100222', ctrlHostname: 'CTRL-A' }));
+    const accA = await nextOfType(ctrlA, 'connect-accepted');
+    const incA = await nextOfType(hostR, 'incoming-session');
+    assert.strictEqual(accA.relayChain.length, 1);
+    assert.strictEqual(incA.sessionId, accA.sessionId);
+
+    // A hands off directly to B
+    ctrlA.send(JSON.stringify({ type: 'relay-handoff', sessionId: accA.sessionId, targetDeviceId: '991100223' }));
+    const offerB = await nextOfType(ctrlB, 'relay-offer');
+    await nextOfType(ctrlA, 'relay-sent');
+    assert.strictEqual(offerB.nextHop, 2);
+
+    ctrlB.send(JSON.stringify({ type: 'relay-accept', batonCode: offerB.batonCode, deviceId: '991100223', hostname: 'CTRL-B' }));
+    const handedOffA = await nextOfType(ctrlA, 'relay-handed-off');
+    const accB = await nextOfType(ctrlB, 'connect-accepted');
+    const incB = await nextOfType(hostR, 'incoming-session');
+    assert.strictEqual(accB.isRelayHandoff, true);
+    assert.strictEqual(accB.relayChain.length, 2);
+    assert.strictEqual(incB.isRelayHandoff, true);
+    assert.strictEqual(handedOffA.nextDeviceId, '991100223');
+
+    // Verify B <-> H SDP signal relay works on handed-off session
+    ctrlB.send(JSON.stringify({ type: 'signal', sessionId: accB.sessionId, payload: { type: 'offer', sdp: { sdp: 'v=0' } } }));
+    const relayedB = await nextOfType(hostR, 'signal');
+    assert.strictEqual(relayedB.sessionId, accB.sessionId);
+
+    // B generates open baton code -> C claims it -> single-use check
+    ctrlB.send(JSON.stringify({ type: 'relay-create-baton', sessionId: accB.sessionId }));
+    const createdBaton = await nextOfType(ctrlB, 'relay-baton-created');
+    ctrlC.send(JSON.stringify({ type: 'relay-accept', batonCode: createdBaton.batonCode, deviceId: '991100224', hostname: 'CTRL-C' }));
+    await nextOfType(ctrlB, 'relay-handed-off');
+    const accC = await nextOfType(ctrlC, 'connect-accepted');
+    await nextOfType(hostR, 'incoming-session');
+    assert.strictEqual(accC.relayChain.length, 3);
+
+    // Reusing baton must fail
+    ctrlA.send(JSON.stringify({ type: 'relay-accept', batonCode: createdBaton.batonCode, deviceId: '991100222', hostname: 'CTRL-A' }));
+    await nextOfType(ctrlA, 'relay-error');
+
+    // C hands off back to A -> hop 4!
+    ctrlC.send(JSON.stringify({ type: 'relay-handoff', sessionId: accC.sessionId, targetDeviceId: '991100222' }));
+    const offerBackA = await nextOfType(ctrlA, 'relay-offer');
+    ctrlA.send(JSON.stringify({ type: 'relay-accept', batonCode: offerBackA.batonCode, deviceId: '991100222', hostname: 'CTRL-A' }));
+    const accBackA = await nextOfType(ctrlA, 'connect-accepted');
+    await nextOfType(hostR, 'incoming-session');
+    assert.strictEqual(accBackA.relayChain.length, 4);
+
+    // Host disables relay permission -> further relay-create-baton must be rejected
+    hostR.send(JSON.stringify({ type: 'update-host', allowRelay: false }));
+    await new Promise((r) => setTimeout(r, 40));
+    ctrlA.send(JSON.stringify({ type: 'relay-create-baton', sessionId: accBackA.sessionId }));
+    await nextOfType(ctrlA, 'relay-error');
+
+    hostR.close(); ctrlA.close(); ctrlB.close(); ctrlC.close();
+    console.log('   OK: 3-Node Relay Handoff (A -> B -> C -> A), single-use baton & allowRelay guard verified.');
   } finally {
     await srv.stop();
   }
