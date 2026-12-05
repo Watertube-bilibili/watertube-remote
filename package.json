@@ -1,0 +1,16 @@
+{
+  "name": "watertube-remote",
+  "version": "1.0.0",
+  "description": "Ultra-compact WebRTC P2P remote PC controller with iOS 27 Liquid Glass UI",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build-native.js",
+    "pack": "node scripts/build-packages.js",
+    "start": "node scripts/launch-desktop.js",
+    "server": "node server/signaling-server.js",
+    "test": "node tests/verify.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
