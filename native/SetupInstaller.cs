@@ -56,7 +56,7 @@ namespace WaterTubeSetup
             };
             var subtitle = new Label
             {
-                Text = "纯原生轻量远控 · 零 127.0.0.1 / 零 WebView · 接力远控 & Ultra File",
+                Text = "纯原生轻量远控 · 零 WebView · 液态玻璃 · Win7/10/11 & Ultra File",
                 Font = new Font("Microsoft YaHei UI", 9f),
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Location = new Point(26, 44),

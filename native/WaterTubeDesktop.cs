@@ -414,15 +414,19 @@ namespace WaterTubeDesktop
 
             _tcp = new TcpClient();
             _tcp.NoDelay = true;
+            _tcp.ReceiveTimeout = 6000;
+            _tcp.SendTimeout = 6000;
             IAsyncResult ar = _tcp.BeginConnect(uri.Host, port, null, null);
             if (!ar.AsyncWaitHandle.WaitOne(5000, false))
             {
                 try { _tcp.Close(); } catch { }
-                throw new TimeoutException("信令服务器连接超时");
+                throw new TimeoutException("信令节点连接超时，已启用局域网直连");
             }
             _tcp.EndConnect(ar);
 
             Stream baseStream = _tcp.GetStream();
+            baseStream.ReadTimeout = 6000;
+            baseStream.WriteTimeout = 6000;
             if (useTls)
             {
                 var ssl = new SslStream(baseStream, false);
@@ -438,10 +442,13 @@ namespace WaterTubeDesktop
             _rng.GetBytes(keyBytes);
             string secKey = Convert.ToBase64String(keyBytes);
             string pathAndQuery = string.IsNullOrEmpty(uri.PathAndQuery) ? "/" : uri.PathAndQuery;
+            string originScheme = useTls ? "https" : "http";
 
             string req =
                 "GET " + pathAndQuery + " HTTP/1.1\r\n" +
                 "Host: " + uri.Authority + "\r\n" +
+                "Origin: " + originScheme + "://" + uri.Authority + "\r\n" +
+                "User-Agent: WaterTube-Remote/1.2.0\r\n" +
                 "Upgrade: websocket\r\n" +
                 "Connection: Upgrade\r\n" +
                 "Sec-WebSocket-Key: " + secKey + "\r\n" +
@@ -451,11 +458,14 @@ namespace WaterTubeDesktop
             _stream.Flush();
 
             string headers = ReadHttpHeaders(_stream);
-            if (!headers.Contains(" 101 "))
+            string statusLine = string.IsNullOrEmpty(headers) ? "" : headers.Split('\r')[0].Trim();
+            if (headers.IndexOf(" 101 ", StringComparison.OrdinalIgnoreCase) < 0)
             {
-                throw new InvalidOperationException("WebSocket 握手失败：" + headers.Split('\r')[0]);
+                throw new InvalidOperationException(string.IsNullOrEmpty(statusLine) ? "信令节点暂未开放直连通道" : ("信令节点暂不可用 (" + statusLine + ")"));
             }
 
+            // Switch to blocking indefinite read loop once upgraded
+            try { _stream.ReadTimeout = Timeout.Infinite; } catch { }
             _running = true;
             if (OnOpen != null) OnOpen();
 
@@ -1387,29 +1397,487 @@ namespace WaterTubeDesktop
         }
     }
 
-    // Native Apple-Styled Draggable Rounded Floating HUD Pill over RemoteViewerForm
+    // Pure Native Optical Liquid Glass GDI+ Helpers (Win7 SP1 / Win10 / Win11)
+    static class GlassGfx
+    {
+        public static GraphicsPath RoundRectPath(float x, float y, float w, float h, float r)
+        {
+            var path = new GraphicsPath();
+            float d = Math.Min(Math.Max(2f, r * 2f), Math.Min(w, h));
+            path.AddArc(x, y, d, d, 180f, 90f);
+            path.AddArc(x + w - d, y, d, d, 270f, 90f);
+            path.AddArc(x + w - d, y + h - d, d, d, 0f, 90f);
+            path.AddArc(x, y + h - d, d, d, 90f, 90f);
+            path.CloseFigure();
+            return path;
+        }
+
+        public static void PaintBackdrop(Graphics g, int w, int h, bool dark)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle rc = new Rectangle(0, 0, Math.Max(1, w), Math.Max(1, h));
+            using (var bg = new LinearGradientBrush(rc,
+                dark ? Color.FromArgb(9, 14, 28) : Color.FromArgb(241, 246, 255),
+                dark ? Color.FromArgb(14, 22, 42) : Color.FromArgb(228, 238, 255), 35f))
+            {
+                g.FillRectangle(bg, rc);
+            }
+            // Subtle refractive cobalt / sky ambient orbs
+            DrawGlowOrb(g, -w * 0.10f, -h * 0.14f, w * 0.56f, w * 0.56f,
+                dark ? Color.FromArgb(44, 22, 93, 255) : Color.FromArgb(46, 56, 189, 248));
+            DrawGlowOrb(g, w * 0.62f, h * 0.54f, w * 0.52f, w * 0.52f,
+                dark ? Color.FromArgb(40, 14, 165, 233) : Color.FromArgb(38, 22, 93, 255));
+            DrawGlowOrb(g, w * 0.72f, -h * 0.18f, w * 0.36f, w * 0.36f,
+                dark ? Color.FromArgb(24, 99, 102, 241) : Color.FromArgb(22, 99, 102, 241));
+        }
+
+        private static void DrawGlowOrb(Graphics g, float x, float y, float w, float h, Color centerColor)
+        {
+            using (var p = new GraphicsPath())
+            {
+                p.AddEllipse(x, y, Math.Max(10f, w), Math.Max(10f, h));
+                using (var pgb = new PathGradientBrush(p))
+                {
+                    pgb.CenterColor = centerColor;
+                    pgb.SurroundColors = new[] { Color.FromArgb(0, centerColor) };
+                    g.FillPath(pgb, p);
+                }
+            }
+        }
+
+        public static void PaintGlassSurface(Graphics g, RectangleF r, float radius, bool dark, int pointerX, bool hasPointer, int elev = 2)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // Soft layered ambient shadow
+            for (int i = elev; i >= 1; i--)
+            {
+                float pad = i * 3.5f;
+                using (var sp = RoundRectPath(r.X - pad * 0.25f, r.Y + i * 3.2f, r.Width + pad * 0.5f, r.Height + pad * 0.45f, radius + 2f))
+                using (var sb = new SolidBrush(Color.FromArgb(dark ? 28 : 11, 8, 16, 36)))
+                {
+                    g.FillPath(sb, sp);
+                }
+            }
+
+            using (var path = RoundRectPath(r.X, r.Y, r.Width, r.Height, radius))
+            {
+                using (var fill = new LinearGradientBrush(r,
+                    dark ? Color.FromArgb(215, 20, 30, 52) : Color.FromArgb(236, 255, 255, 255),
+                    dark ? Color.FromArgb(196, 14, 22, 40) : Color.FromArgb(212, 242, 247, 255), 90f))
+                {
+                    g.FillPath(fill, path);
+                }
+
+                // Optical cursor-tracking specular sheen
+                if (hasPointer)
+                {
+                    float sx = Math.Max(r.X, Math.Min(r.Right, pointerX)) - 130f;
+                    var sr = new RectangleF(sx, r.Y - 30f, 260f, Math.Min(r.Height + 40f, 180f));
+                    using (var sp = new GraphicsPath())
+                    {
+                        sp.AddEllipse(sr);
+                        using (var pgb = new PathGradientBrush(sp))
+                        {
+                            pgb.CenterColor = Color.FromArgb(dark ? 38 : 95, 255, 255, 255);
+                            pgb.SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) };
+                            Region oldClip = g.Clip;
+                            g.SetClip(path, CombineMode.Intersect);
+                            g.FillPath(pgb, sp);
+                            g.Clip = oldClip;
+                        }
+                    }
+                }
+
+                // Top specular catchlight + refractive edge rim
+                using (var rim = new Pen(dark ? Color.FromArgb(72, 255, 255, 255) : Color.FromArgb(225, 255, 255, 255), 1.5f))
+                {
+                    g.DrawPath(rim, path);
+                }
+                using (var innerRim = new Pen(dark ? Color.FromArgb(46, 56, 189, 248) : Color.FromArgb(32, 22, 93, 255), 1f))
+                {
+                    using (var ip = RoundRectPath(r.X + 0.8f, r.Y + 0.8f, Math.Max(4f, r.Width - 1.6f), Math.Max(4f, r.Height - 1.6f), Math.Max(2f, radius - 0.8f)))
+                    {
+                        g.DrawPath(innerRim, ip);
+                    }
+                }
+            }
+        }
+    }
+
+    class GlassCard : Panel
+    {
+        public bool Dark { get; set; }
+        public string TitleText { get; set; }
+        public string SubtitleText { get; set; }
+        private int _mx = -1;
+        private float _fontScale = 1.0f;
+        private Font _titleFont = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold);
+        private Font _subFont = new Font("Microsoft YaHei UI", 8.8f);
+
+        public GlassCard()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            TitleText = "";
+            SubtitleText = "";
+            MouseMove += (s, e) => { _mx = e.X; Invalidate(); };
+            MouseLeave += (s, e) => { _mx = -1; Invalidate(); };
+        }
+
+        public void SetHeaderFontScale(float scale)
+        {
+            _fontScale = scale;
+            _titleFont = new Font("Microsoft YaHei UI", 11.5f * scale, FontStyle.Bold);
+            _subFont = new Font("Microsoft YaHei UI", 8.5f * scale);
+            Invalidate();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            if (Parent != null)
+            {
+                g.TranslateTransform(-Left, -Top);
+                GlassGfx.PaintBackdrop(g, Parent.ClientSize.Width, Parent.ClientSize.Height, Dark);
+                g.ResetTransform();
+            }
+            var cardRect = new RectangleF(4f, 4f, Math.Max(20f, Width - 8f), Math.Max(20f, Height - 10f));
+            GlassGfx.PaintGlassSurface(g, cardRect, 22f, Dark, _mx, _mx >= 0, 2);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (!string.IsNullOrEmpty(TitleText))
+            {
+                using (var tb = new SolidBrush(Dark ? Color.FromArgb(245, 249, 255) : Color.FromArgb(15, 23, 42)))
+                {
+                    g.DrawString(TitleText, _titleFont, tb, 22f, 18f);
+                }
+            }
+            if (!string.IsNullOrEmpty(SubtitleText))
+            {
+                using (var sb = new SolidBrush(Dark ? Color.FromArgb(148, 163, 184) : Color.FromArgb(71, 85, 105)))
+                {
+                    g.DrawString(SubtitleText, _subFont, sb, 22f, 18f + 26f * _fontScale);
+                }
+            }
+        }
+    }
+
+    class GlassPagePanel : Panel
+    {
+        public bool Dark { get; set; }
+        public GlassPagePanel()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            GlassGfx.PaintBackdrop(e.Graphics, ClientSize.Width, Math.Max(1, ClientSize.Height), Dark);
+        }
+    }
+
+    enum GlassBtnKind { Primary, Subtle, Danger }
+
+    class GlassButton : Control
+    {
+        public GlassBtnKind Kind { get; set; }
+        public bool Dark { get; set; }
+        private bool _hover = false;
+        private bool _down = false;
+
+        public GlassButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+            MouseEnter += (s, e) => { _hover = true; Invalidate(); };
+            MouseLeave += (s, e) => { _hover = false; _down = false; Invalidate(); };
+            MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) { _down = true; Invalidate(); } };
+            MouseUp += (s, e) => { _down = false; Invalidate(); };
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float dy = _down ? 1f : (_hover ? -0.5f : 0f);
+            var rc = new RectangleF(1f, 1f + dy, Math.Max(8f, Width - 3f), Math.Max(8f, Height - 3f));
+            float r = Math.Min(rc.Height / 2f, 18f);
+            using (var p = GlassGfx.RoundRectPath(rc.X, rc.Y, rc.Width, rc.Height, r))
+            {
+                Color c1, c2, fg;
+                if (Kind == GlassBtnKind.Primary)
+                {
+                    c1 = _hover ? Color.FromArgb(37, 110, 255) : Color.FromArgb(22, 93, 255);
+                    c2 = _hover ? Color.FromArgb(14, 145, 233) : Color.FromArgb(3, 105, 200);
+                    fg = Color.White;
+                }
+                else if (Kind == GlassBtnKind.Danger)
+                {
+                    c1 = _hover ? Color.FromArgb(254, 210, 218) : Color.FromArgb(254, 226, 232);
+                    c2 = Color.FromArgb(253, 205, 216);
+                    fg = Color.FromArgb(159, 18, 57);
+                }
+                else
+                {
+                    c1 = Dark ? Color.FromArgb(_hover ? 72 : 48, 255, 255, 255) : Color.FromArgb(_hover ? 255 : 225, 255, 255, 255);
+                    c2 = Dark ? Color.FromArgb(_hover ? 52 : 34, 255, 255, 255) : Color.FromArgb(215, 235, 244, 255);
+                    fg = Dark ? Color.FromArgb(238, 245, 255) : Color.FromArgb(15, 23, 42);
+                }
+                using (var br = new LinearGradientBrush(rc, c1, c2, 90f)) g.FillPath(br, p);
+                using (var pen = new Pen(Kind == GlassBtnKind.Primary ? Color.FromArgb(80, 255, 255, 255) : (Dark ? Color.FromArgb(72, 255, 255, 255) : Color.FromArgb(85, 22, 93, 255)), 1f))
+                {
+                    g.DrawPath(pen, p);
+                }
+                var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+                using (var tb = new SolidBrush(fg)) g.DrawString(Text, Font, tb, rc, sf);
+            }
+        }
+    }
+
+    // Floating Liquid Glass Pill NavBar with Spring-Sliding Active Capsule & Droplet Sheen
+    class GlassNavBar : Control
+    {
+        private readonly string[] _tabs = new[] { "远程连接", "局域网·文件", "自建服务器", "安全与更新" };
+        private int _selected = 0;
+        private float _pillX = 0f;
+        private float _pillVel = 0f;
+        private int _hoverIdx = -1;
+        private int _mx = -1;
+        private readonly System.Windows.Forms.Timer _anim;
+
+        public bool Dark { get; set; }
+        public string StatusText { get; set; }
+        public Color StatusDotColor { get; set; }
+        public bool IsFullscreen { get; set; }
+
+        public event Action<int> TabSelected;
+        public event Action ThemeToggled;
+        public event Action FullscreenToggled;
+
+        private RectangleF[] _tabRects = new RectangleF[4];
+        private RectangleF _themeRect;
+        private RectangleF _fsRect;
+
+        public GlassNavBar()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            StatusText = "局域网直连就绪";
+            StatusDotColor = Color.FromArgb(14, 165, 233);
+            Cursor = Cursors.Hand;
+            _anim = new System.Windows.Forms.Timer { Interval = 16 };
+            _anim.Tick += (s, e) =>
+            {
+                if (_tabRects[0].Width <= 0) return;
+                float target = _tabRects[_selected].X;
+                float force = (target - _pillX) * 0.24f;
+                _pillVel = (_pillVel + force) * 0.72f;
+                _pillX += _pillVel;
+                if (Math.Abs(target - _pillX) < 0.4f && Math.Abs(_pillVel) < 0.2f)
+                {
+                    _pillX = target;
+                    _pillVel = 0f;
+                    _anim.Stop();
+                }
+                Invalidate();
+            };
+
+            MouseMove += (s, e) =>
+            {
+                _mx = e.X;
+                int nh = -1;
+                for (int i = 0; i < 4; i++) if (_tabRects[i].Contains(e.Location)) { nh = i; break; }
+                _hoverIdx = nh;
+                Invalidate();
+            };
+            MouseLeave += (s, e) => { _mx = -1; _hoverIdx = -1; Invalidate(); };
+            MouseDown += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (_tabRects[i].Contains(e.Location))
+                    {
+                        SetSelectedIndex(i);
+                        if (TabSelected != null) TabSelected(i);
+                        return;
+                    }
+                }
+                if (_themeRect.Contains(e.Location) && ThemeToggled != null) ThemeToggled();
+                else if (_fsRect.Contains(e.Location) && FullscreenToggled != null) FullscreenToggled();
+            };
+        }
+
+        public void SetSelectedIndex(int idx)
+        {
+            if (idx < 0 || idx > 3) return;
+            _selected = idx;
+            _anim.Start();
+            Invalidate();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ComputeLayout();
+            if (_tabRects.Length > _selected)
+            {
+                _pillX = _tabRects[_selected].X;
+                _pillVel = 0f;
+                _anim.Stop();
+            }
+        }
+
+        private void ComputeLayout()
+        {
+            float capsuleW = Math.Min(Width - 28f, 1340f);
+            float capsuleX = (Width - capsuleW) / 2f;
+            float leftReserved = 216f;
+            float rightReserved = 296f;
+            float freeW = Math.Max(340f, capsuleW - leftReserved - rightReserved);
+            float tabsTotalW = Math.Min(492f, freeW);
+            float tabsX = capsuleX + leftReserved + (freeW - tabsTotalW) * 0.20f;
+            float tabW = tabsTotalW / 4f;
+            for (int i = 0; i < 4; i++)
+            {
+                _tabRects[i] = new RectangleF(tabsX + i * tabW + 3f, 15f, tabW - 6f, 34f);
+            }
+            float rightX = capsuleX + capsuleW - 12f;
+            _fsRect = new RectangleF(rightX - 88f, 15f, 84f, 34f);
+            _themeRect = new RectangleF(_fsRect.X - 72f, 15f, 64f, 34f);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            ComputeLayout();
+            var g = e.Graphics;
+            GlassGfx.PaintBackdrop(g, Parent != null ? Parent.ClientSize.Width : Width, Parent != null ? Parent.ClientSize.Height : Height, Dark);
+
+            float capsuleW = Math.Min(Width - 28f, 1340f);
+            float capsuleX = (Width - capsuleW) / 2f;
+            var navRect = new RectangleF(capsuleX, 8f, capsuleW, 48f);
+            GlassGfx.PaintGlassSurface(g, navRect, 24f, Dark, _mx, _mx >= 0, 2);
+
+            // Brand Title (left)
+            using (var logoBr = new LinearGradientBrush(new RectangleF(capsuleX + 16f, 16f, 32f, 32f), Color.FromArgb(16, 22, 20), Color.FromArgb(24, 36, 30), 45f))
+            using (var lp = GlassGfx.RoundRectPath(capsuleX + 16f, 16f, 32f, 32f, 8f))
+            {
+                g.FillPath(logoBr, lp);
+                using (var gp = new Pen(Color.FromArgb(14, 218, 48), 2f)) g.DrawPath(gp, lp);
+                using (var gb = new SolidBrush(Color.FromArgb(14, 218, 48))) g.FillRectangle(gb, capsuleX + 24f, 24f, 16f, 11f);
+            }
+            using (var brandF = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold))
+            using (var bb = new SolidBrush(Dark ? Color.FromArgb(248, 250, 252) : Color.FromArgb(15, 23, 42)))
+            {
+                g.DrawString("WaterTube Remote", brandF, bb, capsuleX + 56f, 21f);
+            }
+
+            // Tab well backdrop
+            float wellX = _tabRects[0].X - 5f;
+            float wellW = (_tabRects[3].Right - _tabRects[0].X) + 10f;
+            using (var wp = GlassGfx.RoundRectPath(wellX, 13f, wellW, 38f, 19f))
+            using (var wb = new SolidBrush(Dark ? Color.FromArgb(52, 0, 0, 0) : Color.FromArgb(24, 15, 23, 42)))
+            {
+                g.FillPath(wb, wp);
+            }
+
+            // Sliding liquid glass droplet capsule (stretches horizontally with velocity!)
+            float stretch = Math.Min(18f, Math.Abs(_pillVel) * 0.45f);
+            float curPillW = _tabRects[_selected].Width + stretch;
+            float curPillX = _pillX - stretch * 0.5f;
+            var activeRc = new RectangleF(curPillX, 15f, curPillW, 34f);
+            using (var ap = GlassGfx.RoundRectPath(activeRc.X, activeRc.Y, activeRc.Width, activeRc.Height, 17f))
+            using (var ab = new LinearGradientBrush(activeRc,
+                Dark ? Color.FromArgb(220, 30, 58, 138) : Color.FromArgb(250, 255, 255, 255),
+                Dark ? Color.FromArgb(210, 22, 93, 255) : Color.FromArgb(242, 235, 243, 255), 90f))
+            {
+                g.FillPath(ab, ap);
+                using (var apen = new Pen(Dark ? Color.FromArgb(120, 147, 197, 253) : Color.FromArgb(90, 22, 93, 255), 1.2f)) g.DrawPath(apen, ap);
+            }
+
+            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
+            using (var tf = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Bold))
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    Color tc = (i == _selected)
+                        ? (Dark ? Color.White : Color.FromArgb(22, 93, 255))
+                        : (Dark ? Color.FromArgb(_hoverIdx == i ? 245 : 185, 250, 255) : Color.FromArgb(_hoverIdx == i ? 15 : 71, _hoverIdx == i ? 23 : 85, _hoverIdx == i ? 42 : 105));
+                    using (var tb = new SolidBrush(tc)) g.DrawString(_tabs[i], tf, tb, _tabRects[i], sf);
+                }
+            }
+
+            // Status Pill (between tabs and theme button)
+            float statusX = _tabRects[3].Right + 14f;
+            float statusW = Math.Max(0f, _themeRect.X - statusX - 10f);
+            if (statusW > 95f)
+            {
+                var stRc = new RectangleF(statusX, 16f, Math.Min(statusW, 180f), 32f);
+                using (var sp = GlassGfx.RoundRectPath(stRc.X, stRc.Y, stRc.Width, stRc.Height, 16f))
+                using (var sb = new SolidBrush(Dark ? Color.FromArgb(35, 255, 255, 255) : Color.FromArgb(220, 245, 249, 255)))
+                {
+                    g.FillPath(sb, sp);
+                }
+                using (var db = new SolidBrush(StatusDotColor)) g.FillEllipse(db, stRc.X + 10f, stRc.Y + 11f, 10f, 10f);
+                using (var stf = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold))
+                using (var stb = new SolidBrush(Dark ? Color.FromArgb(226, 232, 240) : Color.FromArgb(30, 41, 59)))
+                {
+                    var txtRc = new RectangleF(stRc.X + 24f, stRc.Y, stRc.Width - 28f, stRc.Height);
+                    var lsf = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+                    g.DrawString(StatusText, stf, stb, txtRc, lsf);
+                }
+            }
+
+            // Theme & Fullscreen glass pills
+            PaintActionPill(g, _themeRect, Dark ? "暗夜" : "明亮", Dark, sf);
+            PaintActionPill(g, _fsRect, IsFullscreen ? "退出全屏" : "全屏 F11", Dark, sf);
+        }
+
+        private static void PaintActionPill(Graphics g, RectangleF rc, string txt, bool dark, StringFormat sf)
+        {
+            using (var p = GlassGfx.RoundRectPath(rc.X, rc.Y, rc.Width, rc.Height, 16f))
+            using (var br = new SolidBrush(dark ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(235, 244, 248, 255)))
+            {
+                g.FillPath(br, p);
+                using (var pen = new Pen(dark ? Color.FromArgb(72, 255, 255, 255) : Color.FromArgb(55, 22, 93, 255), 1f)) g.DrawPath(pen, p);
+                using (var f = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold))
+                using (var tb = new SolidBrush(dark ? Color.White : Color.FromArgb(15, 23, 42)))
+                {
+                    g.DrawString(txt, f, tb, rc, sf);
+                }
+            }
+        }
+    }
+
+    // Native Liquid Glass Draggable Rounded Floating HUD Pill over RemoteViewerForm
     class FloatingHudForm : Form
     {
         private readonly RemoteViewerForm _viewer;
         private readonly Label _telemetryLbl;
         private readonly Label _relayBadgeLbl;
-        private readonly Button _qualityBtn;
+        private readonly GlassButton _qualityBtn;
         private readonly ToolTip _tip;
         private string[] _qualities = new[] { "unlimited", "native", "1080p", "720p", "540p" };
         private int _qIdx = 1;
         private bool _dragging = false;
         private Point _dragStart;
         private Point _origLoc;
+        private int _mx = -1;
 
         public FloatingHudForm(RemoteViewerForm viewer)
         {
             _viewer = viewer;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(760, 46);
-            Opacity = 0.92;
+            Size = new Size(840, 48);
+            Opacity = 0.94;
             BackColor = Color.FromArgb(245, 249, 255);
 
             _tip = new ToolTip { InitialDelay = 120, AutoPopDelay = 5000 };
@@ -1419,26 +1887,27 @@ namespace WaterTubeDesktop
                 Text = "  ≡  P2P",
                 Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 61, 163),
+                BackColor = Color.Transparent,
                 AutoSize = false,
-                Size = new Size(80, 46),
-                Location = new Point(4, 0),
+                Size = new Size(82, 48),
+                Location = new Point(6, 0),
                 TextAlign = ContentAlignment.MiddleLeft,
                 Cursor = Cursors.SizeAll
             };
             dragHandle.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) { _dragging = true; _dragStart = Cursor.Position; _origLoc = Location; } };
             dragHandle.MouseMove += (s, e) => { if (_dragging) Location = new Point(_origLoc.X + (Cursor.Position.X - _dragStart.X), _origLoc.Y + (Cursor.Position.Y - _dragStart.Y)); };
             dragHandle.MouseUp += (s, e) => { _dragging = false; };
-            _tip.SetToolTip(dragHandle, "按住拖动悬浮球");
+            _tip.SetToolTip(dragHandle, "按住拖动液态玻璃悬浮球");
 
             _relayBadgeLbl = new Label
             {
                 Text = "第 1 棒",
                 Font = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold),
                 ForeColor = Color.White,
-                BackColor = Color.FromArgb(0, 61, 163),
+                BackColor = Color.FromArgb(22, 93, 255),
                 TextAlign = ContentAlignment.MiddleCenter,
                 Size = new Size(54, 24),
-                Location = new Point(84, 11),
+                Location = new Point(88, 12),
                 Visible = false
             };
 
@@ -1447,13 +1916,14 @@ namespace WaterTubeDesktop
                 Text = "--ms · 60 FPS · -- Mbps",
                 Font = new Font("Consolas", 8.5f),
                 ForeColor = Color.FromArgb(30, 41, 59),
-                Size = new Size(185, 46),
-                Location = new Point(142, 0),
+                BackColor = Color.Transparent,
+                Size = new Size(188, 48),
+                Location = new Point(146, 0),
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
-            int x = 330;
-            _qualityBtn = MakePillBtn("画质:原画", x, 86, Color.FromArgb(228, 236, 248), Color.FromArgb(11, 19, 36));
+            int x = 336;
+            _qualityBtn = new GlassButton { Text = "画质:原画", Location = new Point(x, 8), Size = new Size(88, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
             _qualityBtn.Click += (s, e) =>
             {
                 _qIdx = (_qIdx + 1) % _qualities.Length;
@@ -1465,42 +1935,35 @@ namespace WaterTubeDesktop
                 _viewer.SendStreamConfig(q, q == "unlimited" ? 144 : 60);
             };
             _tip.SetToolTip(_qualityBtn, "让画质自己飞，不限制");
-            x += 92;
+            x += 94;
 
-            var relayBtn = MakePillBtn("接力", x, 58, Color.FromArgb(228, 236, 248), Color.FromArgb(0, 61, 163));
+            var relayBtn = new GlassButton { Text = "接力", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
             relayBtn.Click += (s, e) => _viewer.OpenRelayDialog();
             x += 64;
 
-            var ctrlBtn = MakePillBtn("调控", x, 58, Color.FromArgb(228, 236, 248), Color.FromArgb(11, 19, 36));
+            var ctrlBtn = new GlassButton { Text = "调控", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
             ctrlBtn.Click += (s, e) => _viewer.OpenControlMenu(ctrlBtn);
             x += 64;
 
-            var filesBtn = MakePillBtn("文件/终端", x, 76, Color.FromArgb(228, 236, 248), Color.FromArgb(11, 19, 36));
+            var filesBtn = new GlassButton { Text = "文件/终端", Location = new Point(x, 8), Size = new Size(80, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
             filesBtn.Click += (s, e) => _viewer.OpenToolsWindow();
-            x += 82;
+            x += 86;
 
-            var discBtn = MakePillBtn("断开", x, 58, Color.FromArgb(254, 226, 232), Color.FromArgb(136, 19, 55));
+            var fsBtn = new GlassButton { Text = "全屏", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
+            fsBtn.Click += (s, e) => _viewer.ToggleFullscreen();
+            x += 64;
+
+            var discBtn = new GlassButton { Text = "断开", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Danger, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
             discBtn.Click += (s, e) => _viewer.Close();
 
-            Controls.AddRange(new Control[] { dragHandle, _relayBadgeLbl, _telemetryLbl, _qualityBtn, relayBtn, ctrlBtn, filesBtn, discBtn });
-            Region = Region.FromHrgn(Win32Native.CreateRoundRectRgn(0, 0, Width, Height, 44, 44));
+            MouseMove += (s, e) => { _mx = e.X; Invalidate(); };
+            Controls.AddRange(new Control[] { dragHandle, _relayBadgeLbl, _telemetryLbl, _qualityBtn, relayBtn, ctrlBtn, filesBtn, fsBtn, discBtn });
+            Region = Region.FromHrgn(Win32Native.CreateRoundRectRgn(0, 0, Width, Height, 46, 46));
         }
 
-        private static Button MakePillBtn(string text, int x, int w, Color bg, Color fg)
+        protected override void OnPaint(PaintEventArgs e)
         {
-            var b = new Button
-            {
-                Text = text,
-                Location = new Point(x, 8),
-                Size = new Size(w, 30),
-                BackColor = bg,
-                ForeColor = fg,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold),
-                Cursor = Cursors.Hand
-            };
-            b.FlatAppearance.BorderSize = 0;
-            return b;
+            GlassGfx.PaintGlassSurface(e.Graphics, new RectangleF(0f, 0f, Width - 1f, Height - 1f), 23f, false, _mx, _mx >= 0, 1);
         }
 
         public void UpdateStats(string statsText, int hopCount)
@@ -1519,7 +1982,7 @@ namespace WaterTubeDesktop
         }
     }
 
-    // Full Native Double-Buffered Remote Desktop Viewer Form
+    // Full Native Double-Buffered Remote Desktop Viewer Form (with F11 Fullscreen & Scaling)
     class RemoteViewerForm : Form
     {
         private readonly WaterTubeMainForm _main;
@@ -1533,6 +1996,9 @@ namespace WaterTubeDesktop
         private bool _viewOnly = false;
         private bool _privacy = false;
         private bool _muted = false;
+        private bool _fullscreen = false;
+        private FormWindowState _prevState = FormWindowState.Normal;
+        private Rectangle _prevBounds;
         private int _monitorIdx = 0;
         private float _zoom = 1.0f;
         private DateTime _lastMoveSent = DateTime.MinValue;
@@ -1552,7 +2018,7 @@ namespace WaterTubeDesktop
             _relayChain = relayChain ?? new List<Dictionary<string, object>>();
 
             Text = "WaterTube Remote — " + hostTitle + (_isDemo ? " (悬浮球与接力演练)" : "");
-            Size = new Size(1220, 740);
+            Size = new Size(1240, 760);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(6, 10, 20);
             DoubleBuffered = true;
@@ -1586,7 +2052,7 @@ namespace WaterTubeDesktop
                 PositionHud();
             };
             LocationChanged += (s, e) => PositionHud();
-            Resize += (s, e) => PositionHud();
+            Resize += (s, e) => { PositionHud(); Invalidate(); };
             FormClosed += (s, e) =>
             {
                 _statsTimer.Stop();
@@ -1632,11 +2098,13 @@ namespace WaterTubeDesktop
             };
             KeyDown += (s, e) =>
             {
-                if (e.Control && e.Shift)
+                if (e.KeyCode == Keys.F11 || (e.Control && e.Shift && e.KeyCode == Keys.F))
                 {
-                    if (e.KeyCode == Keys.V) { _viewOnly = !_viewOnly; e.Handled = true; return; }
-                    if (e.KeyCode == Keys.F) { WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; e.Handled = true; return; }
+                    ToggleFullscreen();
+                    e.Handled = true;
+                    return;
                 }
+                if (e.Control && e.Shift && e.KeyCode == Keys.V) { _viewOnly = !_viewOnly; e.Handled = true; return; }
                 if (!_viewOnly && !_isDemo)
                 {
                     _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "key" }, { "vk", (int)e.KeyCode }, { "action", "down" } });
@@ -1659,11 +2127,34 @@ namespace WaterTubeDesktop
             };
         }
 
+        public void ToggleFullscreen()
+        {
+            if (!_fullscreen)
+            {
+                _prevState = WindowState;
+                _prevBounds = Bounds;
+                FormBorderStyle = FormBorderStyle.None;
+                WindowState = FormWindowState.Normal;
+                Bounds = Screen.FromControl(this).Bounds;
+                _fullscreen = true;
+            }
+            else
+            {
+                FormBorderStyle = FormBorderStyle.Sizable;
+                Bounds = _prevBounds;
+                WindowState = _prevState;
+                _fullscreen = false;
+            }
+            PositionHud();
+            Invalidate();
+        }
+
         private void PositionHud()
         {
             if (_hud != null && !_hud.IsDisposed)
             {
-                _hud.Location = new Point(Location.X + (Width - _hud.Width) / 2, Location.Y + 38);
+                int topY = _fullscreen ? (Location.Y + 14) : (Location.Y + 38);
+                _hud.Location = new Point(Location.X + Math.Max(10, (Width - _hud.Width) / 2), topY);
             }
         }
 
@@ -1698,12 +2189,10 @@ namespace WaterTubeDesktop
                     for (int x = 80; x < 1280; x += 80) g.DrawLine(pen, x, 0, x, 720);
                     for (int y = 72; y < 720; y += 72) g.DrawLine(pen, 0, y, 1280, y);
                 }
-                using (var cardBr = new SolidBrush(Color.FromArgb(228, 12, 18, 34))) g.FillRectangle(cardBr, 180, 110, 920, 480);
-                using (var hdrBr = new SolidBrush(Color.FromArgb(24, 255, 255, 255))) g.FillRectangle(hdrBr, 180, 110, 920, 42);
-                g.DrawString("DESKTOP-MAIN — 纯原生桌面端演示 (零 WebView · 零 127.0.0.1 · Win7/10/11)", new Font("Microsoft YaHei UI", 11f, FontStyle.Bold), Brushes.White, 200, 120);
-                g.DrawString("PS C:\\WaterTubeRemote> watertube-remote --native-p2p", new Font("Consolas", 11f), Brushes.LightSkyBlue, 205, 185);
-                g.DrawString("Transport: Direct Native Socket + GDI+ Zero-WebView · Tick #" + _demoTick, new Font("Consolas", 11f), Brushes.Gainsboro, 205, 220);
-                g.DrawString("Quality: 不限制 (让画质自己飞，不限制) · Relay Ready", new Font("Microsoft YaHei UI", 11f), Brushes.LightSteelBlue, 205, 255);
+                GlassGfx.PaintGlassSurface(g, new RectangleF(180, 110, 920, 480), 22f, true, 640, true, 2);
+                g.DrawString("DESKTOP-MAIN — 纯原生桌面端演示 (液态玻璃 · 全屏自适配 · Win7/10/11)", new Font("Microsoft YaHei UI", 11.5f, FontStyle.Bold), Brushes.White, 210, 134);
+                g.DrawString("Transport: Direct Native P2P Socket + GDI+ Zero-WebView · Tick #" + _demoTick, new Font("Consolas", 11f), Brushes.LightSkyBlue, 210, 195);
+                g.DrawString("Quality: 不限制 (让画质自己飞，不限制) · F11 Fullscreen Ready", new Font("Microsoft YaHei UI", 11f), Brushes.Gainsboro, 210, 232);
             }
             lock (_frameLock)
             {
@@ -1742,7 +2231,7 @@ namespace WaterTubeDesktop
                     e.Graphics.DrawString("正在等待被控端桌面首帧画面…", new Font("Microsoft YaHei UI", 12f), Brushes.LightSteelBlue, 40, 100);
                     return;
                 }
-                e.Graphics.InterpolationMode = InterpolationMode.Bilinear;
+                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 e.Graphics.DrawImage(_currentFrame, GetDrawRect(_currentFrame.Width, _currentFrame.Height));
             }
         }
@@ -1875,7 +2364,7 @@ namespace WaterTubeDesktop
         }
     }
 
-    // Main Pure Native Windows Desktop Form (No WebView, No 127.0.0.1, No Node.js)
+    // Main Pure Native Liquid Glass Desktop Form (Responsive Fullscreen, Zero WebView, Win7 SP1+)
     class WaterTubeMainForm : Form
     {
         public const string AppVersion = "1.2.0";
@@ -1891,6 +2380,10 @@ namespace WaterTubeDesktop
         private int _captureInFlight = 0;
         private Thread _captureThread;
         private volatile bool _captureRunning = false;
+        private int _currentTab = 0;
+        private bool _isFullscreen = false;
+        private FormWindowState _prevState = FormWindowState.Normal;
+        private Rectangle _prevBounds;
 
         private TcpListener _lanTcpListener;
         private NetworkStream _lanHostStream;
@@ -1899,25 +2392,42 @@ namespace WaterTubeDesktop
         private readonly Dictionary<string, Dictionary<string, object>> _lanPeers = new Dictionary<string, Dictionary<string, object>>();
         private readonly Dictionary<string, RemoteViewerForm> _viewers = new Dictionary<string, RemoteViewerForm>();
 
-        private TabControl _tabs;
-        private Label _wsStatusLbl;
-        private Label _devIdLbl;
-        private Label _passLbl;
+        private GlassNavBar _navBar;
+        private GlassPagePanel[] _pages = new GlassPagePanel[4];
+
+        // Page 0 controls (Connect & Relay)
+        private GlassCard _cardHost, _cardCtrl;
+        private Label _lblHostCapId, _devIdLbl, _lblHostCapPass, _passLbl, _lblHostCapUn, _bridgeLbl;
         private TextBox _unattendedBox;
-        private Button _shareBtn;
-        private TextBox _targetIdBox;
-        private TextBox _targetPassBox;
-        private TextBox _batonInputBox;
+        private GlassButton _copyIdBtn, _refPassBtn, _saveUnBtn, _shareBtn;
+        private GlassButton _demoBtn, _loopBtn, _dialBtn, _claimBtn;
+        private Label _lblCtrlId, _lblCtrlPass, _lblCtrlBaton, _lblCtrlList;
+        private TextBox _targetIdBox, _targetPassBox, _batonInputBox;
         private ListBox _onlinePeersBox;
-        private ListBox _lanPeersBox;
-        private ListBox _wolBox;
-        private TextBox _wsUrlBox;
-        private TextBox _wsTokenBox;
+
+        // Page 1 controls (LAN + WOL + Ultra File)
+        private GlassCard _cardLan, _cardWol, _cardUf;
+        private ListBox _lanPeersBox, _wolBox;
+        private GlassButton _lanConnBtn, _wolAddBtn, _ufWebBtn, _ufOpenDlBtn;
+        private TextBox _wolNameBox, _wolMacBox;
+        private Label _ufInfoLbl;
+
+        // Page 2 controls (Custom Signaling Server)
+        private GlassCard _cardSrv;
+        private Label _lblSrvUrl, _lblSrvTok, _srvHintLbl;
+        private TextBox _wsUrlBox, _wsTokenBox;
+        private GlassButton _connWsBtn, _pingBtn;
+
+        // Page 3 controls (Security & Auto-Update)
+        private GlassCard _cardPerm, _cardUpd;
+        private CheckBox _cbCtrl, _cbFile, _cbTerm, _cbRelay, _cbRest, _cbAutoStart, _cbAutoChk, _cbAutoDl;
         private Label _updateBadgeLbl;
         private ProgressBar _updateBar;
-        private Button _checkUpdBtn;
-        private Button _dlUpdBtn;
-        private Button _applyUpdBtn;
+        private GlassButton _checkUpdBtn, _dlUpdBtn, _applyUpdBtn;
+
+        private readonly List<GlassCard> _allCards = new List<GlassCard>();
+        private readonly List<GlassButton> _allButtons = new List<GlassButton>();
+
         private string _latestAssetUrl = "";
         private string _latestAssetName = "";
         private string _downloadedInstaller = "";
@@ -1941,11 +2451,13 @@ namespace WaterTubeDesktop
                 }
             };
 
-            Text = "WaterTube Remote v" + AppVersion + " — 纯原生零依赖 P2P 远程控制";
-            Size = new Size(1020, 680);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Text = "WaterTube Remote v" + AppVersion + " — 纯原生液态玻璃远控";
+            Size = new Size(1120, 720);
             MinimumSize = new Size(880, 600);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font("Microsoft YaHei UI", 9.5f);
+            KeyPreview = true;
 
             string icoPath = Path.Combine(baseDir, "assets", "icon.ico");
             Icon appIcon = File.Exists(icoPath) ? new Icon(icoPath) : SystemIcons.Application;
@@ -1953,7 +2465,7 @@ namespace WaterTubeDesktop
 
             var trayMenu = new ContextMenuStrip();
             trayMenu.Items.Add("打开主界面", null, (s, e) => RestoreFromTray());
-            trayMenu.Items.Add("检查更新", null, (s, e) => { RestoreFromTray(); _tabs.SelectedIndex = 3; CheckUpdateAsync(); });
+            trayMenu.Items.Add("检查更新", null, (s, e) => { RestoreFromTray(); SwitchTab(3); CheckUpdateAsync(); });
             trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add("退出 WaterTube Remote", null, (s, e) => ShutdownCleanly());
             _tray = new NotifyIcon { Icon = appIcon, Text = "WaterTube Remote v" + AppVersion, ContextMenuStrip = trayMenu, Visible = true };
@@ -1961,9 +2473,24 @@ namespace WaterTubeDesktop
 
             BuildUi();
             ApplyTheme();
+            ReflowLayout();
+
+            Resize += (s, e) => ReflowLayout();
+            SizeChanged += (s, e) => ReflowLayout();
+            KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.F11) { ToggleFullscreen(); e.Handled = true; }
+                else if (e.KeyCode == Keys.Escape && _isFullscreen) { ToggleFullscreen(); e.Handled = true; }
+            };
+
+            // Silent background auto-reconnect timer every 12s when offline
+            var retryTimer = new System.Windows.Forms.Timer { Interval = 12000 };
+            retryTimer.Tick += (s, e) => { if (!_ws.IsConnected && !string.IsNullOrEmpty((_cfg.CustomWsUrl ?? "").Trim())) ConnectSignalingAsync(); };
+            retryTimer.Start();
 
             Shown += (s, e) =>
             {
+                ReflowLayout();
                 StartLanDiscoveryAndDirectTcp();
                 ConnectSignalingAsync();
                 if (_cfg.AutoCheckUpdate) CheckUpdateAsync();
@@ -1980,11 +2507,93 @@ namespace WaterTubeDesktop
             };
         }
 
-        private void RestoreFromTray()
+        public void RenderPreviewSnapshots(string outDir)
+        {
+            Directory.CreateDirectory(outDir);
+            ShowInTaskbar = false;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            Location = new Point(-4000, -4000);
+            Show();
+            SwitchTab(0);
+
+            // 1. Normal 1120x720 Pearl Glass
+            _cfg.Theme = "pearl";
+            _isFullscreen = false;
+            ApplyTheme();
+            Size = new Size(1120, 720);
+            ReflowLayout();
+            Application.DoEvents();
+            using (var b = new Bitmap(Width, Height))
+            {
+                DrawToBitmap(b, new Rectangle(0, 0, b.Width, b.Height));
+                b.Save(Path.Combine(outDir, "preview-normal.png"), ImageFormat.Png);
+            }
+
+            // 2. Fullscreen 1920x1080 Pearl Glass
+            _isFullscreen = true;
+            _navBar.IsFullscreen = true;
+            Size = new Size(1920, 1080);
+            ApplyTheme();
+            ReflowLayout();
+            Application.DoEvents();
+            using (var b = new Bitmap(Width, Height))
+            {
+                DrawToBitmap(b, new Rectangle(0, 0, b.Width, b.Height));
+                b.Save(Path.Combine(outDir, "preview-fullscreen.png"), ImageFormat.Png);
+            }
+
+            // 3. Fullscreen 1920x1080 Twilight Dark
+            _cfg.Theme = "twilight";
+            ApplyTheme();
+            ReflowLayout();
+            Application.DoEvents();
+            using (var b = new Bitmap(Width, Height))
+            {
+                DrawToBitmap(b, new Rectangle(0, 0, b.Width, b.Height));
+                b.Save(Path.Combine(outDir, "preview-dark-fullscreen.png"), ImageFormat.Png);
+            }
+            Hide();
+        }
+
+        public void ToggleFullscreen()
+        {
+            if (!_isFullscreen)
+            {
+                _prevState = WindowState;
+                _prevBounds = Bounds;
+                FormBorderStyle = FormBorderStyle.None;
+                WindowState = FormWindowState.Normal;
+                Bounds = Screen.FromControl(this).Bounds;
+                _isFullscreen = true;
+            }
+            else
+            {
+                FormBorderStyle = FormBorderStyle.Sizable;
+                Bounds = _prevBounds;
+                WindowState = _prevState;
+                _isFullscreen = false;
+            }
+            _navBar.IsFullscreen = _isFullscreen;
+            _navBar.Invalidate();
+            ReflowLayout();
+        }
+
+        public void RestoreFromTray()
         {
             Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
+            BringToFront();
+            ReflowLayout();
+        }
+
+        private void SwitchTab(int idx)
+        {
+            _currentTab = Math.Max(0, Math.Min(3, idx));
+            _navBar.SetSelectedIndex(_currentTab);
+            for (int i = 0; i < 4; i++) _pages[i].Visible = (i == _currentTab);
+            ReflowLayout();
         }
 
         private void ShutdownCleanly()
@@ -2000,189 +2609,364 @@ namespace WaterTubeDesktop
             Environment.Exit(0);
         }
 
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            GlassGfx.PaintBackdrop(e.Graphics, ClientSize.Width, ClientSize.Height, _cfg.Theme == "twilight");
+        }
+
+        private GlassButton MakeBtn(string text, GlassBtnKind kind = GlassBtnKind.Subtle)
+        {
+            var b = new GlassButton { Text = text, Kind = kind };
+            _allButtons.Add(b);
+            return b;
+        }
+
+        private GlassCard MakeCard(string title, string sub)
+        {
+            var c = new GlassCard { TitleText = title, SubtitleText = sub };
+            _allCards.Add(c);
+            return c;
+        }
+
         private void BuildUi()
         {
-            var topBar = new Panel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(18, 10, 18, 10) };
-            var titleLbl = new Label { Text = "WaterTube Remote v" + AppVersion + "（纯原生免依赖）", Font = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold), AutoSize = true, Location = new Point(18, 14) };
-            _wsStatusLbl = new Label { Text = "信令未连接", AutoSize = true, Location = new Point(460, 17), Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold) };
-            var themeBtn = new Button { Text = "切换 明亮/暗夜", Size = new Size(124, 32), Location = new Point(850, 11), Anchor = AnchorStyles.Top | AnchorStyles.Right, FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand };
-            themeBtn.Click += (s, e) => { _cfg.Theme = _cfg.Theme == "twilight" ? "pearl" : "twilight"; _cfg.Save(_baseDir); ApplyTheme(); };
-            topBar.Controls.AddRange(new Control[] { titleLbl, _wsStatusLbl, themeBtn });
+            _navBar = new GlassNavBar();
+            _navBar.TabSelected += SwitchTab;
+            _navBar.ThemeToggled += () => { _cfg.Theme = _cfg.Theme == "twilight" ? "pearl" : "twilight"; _cfg.Save(_baseDir); ApplyTheme(); };
+            _navBar.FullscreenToggled += ToggleFullscreen;
+            Controls.Add(_navBar);
 
-            _tabs = new TabControl { Dock = DockStyle.Fill };
-            var tConnect = new TabPage("远程连接");
-            var tLan = new TabPage("局域网 · Ultra File");
-            var tServer = new TabPage("自建服务器");
-            var tSec = new TabPage("安全与更新");
-            _tabs.TabPages.AddRange(new[] { tConnect, tLan, tServer, tSec });
+            for (int i = 0; i < 4; i++)
+            {
+                _pages[i] = new GlassPagePanel { Visible = (i == 0) };
+                Controls.Add(_pages[i]);
+            }
 
-            // TAB 1: Connect & Share
-            var gHost = new GroupBox { Text = "允许被远控（本机）", Location = new Point(18, 16), Size = new Size(460, 500) };
-            gHost.Controls.Add(new Label { Text = "本机 9 位设备码：", Location = new Point(20, 38), AutoSize = true });
-            _devIdLbl = new Label { Text = FormatId(_cfg.DeviceId), Location = new Point(20, 62), Size = new Size(270, 42), Font = new Font("Consolas", 22f, FontStyle.Bold) };
-            var copyIdBtn = new Button { Text = "复制设备码", Location = new Point(310, 66), Size = new Size(120, 32) };
-            copyIdBtn.Click += (s, e) => { try { Clipboard.SetText(_cfg.DeviceId); } catch { } };
+            // TAB 0: Connect & Relay
+            _cardHost = MakeCard("允许被远控（本机）", "P2P 直连通道 · 同网段自动发现");
+            _lblHostCapId = new Label { Text = "本机 9 位设备码：", AutoSize = true, BackColor = Color.Transparent };
+            _devIdLbl = new Label { Text = FormatId(_cfg.DeviceId), BackColor = Color.Transparent };
+            _copyIdBtn = MakeBtn("复制设备码");
+            _copyIdBtn.Click += (s, e) => { try { Clipboard.SetText(_cfg.DeviceId); } catch { } };
 
-            gHost.Controls.Add(new Label { Text = "动态连接密码：", Location = new Point(20, 120), AutoSize = true });
-            _passLbl = new Label { Text = _passcode, Location = new Point(20, 144), Size = new Size(200, 34), Font = new Font("Consolas", 18f, FontStyle.Bold) };
-            var refPassBtn = new Button { Text = "换一个", Location = new Point(310, 144), Size = new Size(120, 32) };
-            refPassBtn.Click += (s, e) => { _passcode = new Random().Next(100000, 999999).ToString(); _passLbl.Text = _passcode; SendWsJson(new Dictionary<string, object> { { "type", "update-host" }, { "passcode", _passcode } }); };
+            _lblHostCapPass = new Label { Text = "动态连接密码：", AutoSize = true, BackColor = Color.Transparent };
+            _passLbl = new Label { Text = _passcode, BackColor = Color.Transparent };
+            _refPassBtn = MakeBtn("换一个");
+            _refPassBtn.Click += (s, e) => { _passcode = new Random().Next(100000, 999999).ToString(); _passLbl.Text = _passcode; SendWsJson(new Dictionary<string, object> { { "type", "update-host" }, { "passcode", _passcode } }); };
 
-            gHost.Controls.Add(new Label { Text = "固定无人值守密码（可选）：", Location = new Point(20, 200), AutoSize = true });
-            _unattendedBox = new TextBox { Text = _cfg.UnattendedPass, UseSystemPasswordChar = true, Location = new Point(20, 224), Size = new Size(270, 28) };
-            var saveUnBtn = new Button { Text = "保存", Location = new Point(310, 222), Size = new Size(120, 30) };
-            saveUnBtn.Click += (s, e) => { _cfg.UnattendedPass = _unattendedBox.Text.Trim(); _cfg.Save(_baseDir); SendWsJson(new Dictionary<string, object> { { "type", "update-host" }, { "unattended", _cfg.UnattendedPass } }); MessageBox.Show("已保存无人值守密码。", "提示"); };
+            _lblHostCapUn = new Label { Text = "固定无人值守密码（可选）：", AutoSize = true, BackColor = Color.Transparent };
+            _unattendedBox = new TextBox { Text = _cfg.UnattendedPass, UseSystemPasswordChar = true, BorderStyle = BorderStyle.FixedSingle };
+            _saveUnBtn = MakeBtn("保存");
+            _saveUnBtn.Click += (s, e) => { _cfg.UnattendedPass = _unattendedBox.Text.Trim(); _cfg.Save(_baseDir); SendWsJson(new Dictionary<string, object> { { "type", "update-host" }, { "unattended", _cfg.UnattendedPass } }); MessageBox.Show("已保存无人值守密码。", "提示"); };
 
-            _shareBtn = new Button { Text = "开启本机被控等待连接（已自动就绪）", Location = new Point(20, 284), Size = new Size(410, 40), BackColor = Color.FromArgb(0, 73, 184), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
-            _shareBtn.Click += (s, e) => { _hostSharing = !_hostSharing; _shareBtn.Text = _hostSharing ? "桌面共享捕获已强制开启" : "开启本机被控等待连接（自动就绪）"; };
-            var bridgeLbl = new Label { Text = "Win32 原生引擎就绪（零 127.0.0.1 · 零 WebView · 支持 Win7/10/11）", Location = new Point(20, 340), Size = new Size(416, 42), ForeColor = Color.DimGray };
-            gHost.Controls.AddRange(new Control[] { _devIdLbl, copyIdBtn, _passLbl, refPassBtn, _unattendedBox, saveUnBtn, _shareBtn, bridgeLbl });
+            _shareBtn = MakeBtn("本机共享已就绪 · 点击切换强制捕获", GlassBtnKind.Primary);
+            _shareBtn.Click += (s, e) => { _hostSharing = !_hostSharing; _shareBtn.Text = _hostSharing ? "桌面共享捕获已开启" : "本机共享已就绪 · 点击切换强制捕获"; };
+            _bridgeLbl = new Label { Text = "Win32 原生视觉引擎 · 零 WebView · 支持 Win7/10/11 & F11 全屏", BackColor = Color.Transparent };
+            _cardHost.Controls.AddRange(new Control[] { _lblHostCapId, _devIdLbl, _copyIdBtn, _lblHostCapPass, _passLbl, _refPassBtn, _lblHostCapUn, _unattendedBox, _saveUnBtn, _shareBtn, _bridgeLbl });
 
-            var gCtrl = new GroupBox { Text = "控制远程电脑 & 接力接棒", Location = new Point(496, 16), Size = new Size(480, 500) };
-            var demoBtn = new Button { Text = "预览悬浮球", Location = new Point(260, 24), Size = new Size(98, 28) };
-            demoBtn.Click += (s, e) => { new RemoteViewerForm(this, "demo", "演示视口", NativeHostEngine.GetMonitorsList(), new List<Dictionary<string, object>> { new Dictionary<string, object> { { "deviceId", _cfg.DeviceId }, { "hostname", Environment.MachineName }, { "hop", 1 } } }, true).Show(); };
-            var loopBtn = new Button { Text = "本机演练", Location = new Point(366, 24), Size = new Size(96, 28) };
-            loopBtn.Click += (s, e) => { _targetIdBox.Text = _cfg.DeviceId; _targetPassBox.Text = _passcode; DialRemote(); };
+            _cardCtrl = MakeCard("控制电脑 & 接力", "输入设备码秒连或接住伙伴传来的接力棒");
+            _demoBtn = MakeBtn("预览悬浮球");
+            _demoBtn.Click += (s, e) => { new RemoteViewerForm(this, "demo", "演示视口", NativeHostEngine.GetMonitorsList(), new List<Dictionary<string, object>> { new Dictionary<string, object> { { "deviceId", _cfg.DeviceId }, { "hostname", Environment.MachineName }, { "hop", 1 } } }, true).Show(); };
+            _loopBtn = MakeBtn("本机演练");
+            _loopBtn.Click += (s, e) => { _targetIdBox.Text = _cfg.DeviceId; _targetPassBox.Text = _passcode; DialRemote(); };
 
-            gCtrl.Controls.Add(new Label { Text = "目标设备码：", Location = new Point(20, 62), AutoSize = true });
-            _targetIdBox = new TextBox { Location = new Point(20, 86), Size = new Size(250, 28), Font = new Font("Consolas", 11f) };
-            gCtrl.Controls.Add(new Label { Text = "连接密码：", Location = new Point(286, 62), AutoSize = true });
-            _targetPassBox = new TextBox { Location = new Point(286, 86), Size = new Size(176, 28), UseSystemPasswordChar = true };
-            var dialBtn = new Button { Text = "建立直连远控", Location = new Point(20, 126), Size = new Size(442, 38), BackColor = Color.FromArgb(0, 73, 184), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
-            dialBtn.Click += (s, e) => DialRemote();
+            _lblCtrlId = new Label { Text = "目标设备码：", AutoSize = true, BackColor = Color.Transparent };
+            _targetIdBox = new TextBox { BorderStyle = BorderStyle.FixedSingle };
+            _lblCtrlPass = new Label { Text = "连接密码：", AutoSize = true, BackColor = Color.Transparent };
+            _targetPassBox = new TextBox { UseSystemPasswordChar = true, BorderStyle = BorderStyle.FixedSingle };
+            _dialBtn = MakeBtn("建立直连远控", GlassBtnKind.Primary);
+            _dialBtn.Click += (s, e) => DialRemote();
 
-            gCtrl.Controls.Add(new Label { Text = "接力远控 · 接棒（输入 6 位接力棒码）：", Location = new Point(20, 182), AutoSize = true });
-            _batonInputBox = new TextBox { Location = new Point(20, 206), Size = new Size(280, 28), Font = new Font("Consolas", 11f) };
-            var claimBtn = new Button { Text = "接住控制权", Location = new Point(312, 204), Size = new Size(150, 32) };
-            claimBtn.Click += (s, e) =>
+            _lblCtrlBaton = new Label { Text = "接力远控 · 接棒（输入 6 位接力棒码）：", AutoSize = true, BackColor = Color.Transparent };
+            _batonInputBox = new TextBox { BorderStyle = BorderStyle.FixedSingle };
+            _claimBtn = MakeBtn("接住控制权");
+            _claimBtn.Click += (s, e) =>
             {
                 string c = _batonInputBox.Text.Trim().ToUpperInvariant();
                 if (!string.IsNullOrEmpty(c)) SendWsJson(new Dictionary<string, object> { { "type", "relay-accept" }, { "batonCode", c }, { "deviceId", _cfg.DeviceId }, { "hostname", Environment.MachineName } });
             };
 
-            gCtrl.Controls.Add(new Label { Text = "在线设备列表（双击填入设备码）：", Location = new Point(20, 256), AutoSize = true });
-            _onlinePeersBox = new ListBox { Location = new Point(20, 280), Size = new Size(442, 196) };
+            _lblCtrlList = new Label { Text = "在线设备列表（双击自动填入设备码）：", AutoSize = true, BackColor = Color.Transparent };
+            _onlinePeersBox = new ListBox { BorderStyle = BorderStyle.FixedSingle };
             _onlinePeersBox.DoubleClick += (s, e) =>
             {
                 string sel = Convert.ToString(_onlinePeersBox.SelectedItem);
                 if (!string.IsNullOrEmpty(sel) && sel.Contains("|")) _targetIdBox.Text = sel.Split('|')[0].Trim();
             };
-            gCtrl.Controls.AddRange(new Control[] { demoBtn, loopBtn, _targetIdBox, _targetPassBox, dialBtn, _batonInputBox, claimBtn, _onlinePeersBox });
-            tConnect.Controls.AddRange(new Control[] { gHost, gCtrl });
+            _cardCtrl.Controls.AddRange(new Control[] { _demoBtn, _loopBtn, _lblCtrlId, _targetIdBox, _lblCtrlPass, _targetPassBox, _dialBtn, _lblCtrlBaton, _batonInputBox, _claimBtn, _lblCtrlList, _onlinePeersBox });
+            _pages[0].Controls.AddRange(new Control[] { _cardHost, _cardCtrl });
 
-            // TAB 2: LAN Direct TCP (no internet, no 127.0.0.1) + WOL + Ultra File
-            var gLan = new GroupBox { Text = "局域网免服务器直连 (UDP 8788 -> TCP 8789)", Location = new Point(18, 16), Size = new Size(460, 280) };
-            _lanPeersBox = new ListBox { Location = new Point(16, 28), Size = new Size(428, 196) };
-            var lanConnBtn = new Button { Text = "选定局域网设备直接 TCP 远控", Location = new Point(16, 232), Size = new Size(428, 34), BackColor = Color.FromArgb(0, 73, 184), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            lanConnBtn.Click += (s, e) => ConnectLanDirectSelected();
-            gLan.Controls.AddRange(new Control[] { _lanPeersBox, lanConnBtn });
+            // TAB 1: LAN Direct + WOL + Ultra File
+            _cardLan = MakeCard("局域网免服务器直连", "UDP 8788 自动发现 -> TCP 8789 原生直连");
+            _lanPeersBox = new ListBox { BorderStyle = BorderStyle.FixedSingle };
+            _lanConnBtn = MakeBtn("选定局域网设备直接 TCP 远控", GlassBtnKind.Primary);
+            _lanConnBtn.Click += (s, e) => ConnectLanDirectSelected();
+            _cardLan.Controls.AddRange(new Control[] { _lanPeersBox, _lanConnBtn });
 
-            var gWol = new GroupBox { Text = "Wake-on-LAN 远程唤醒 (102B 幻数包)", Location = new Point(496, 16), Size = new Size(480, 280) };
-            var wolName = new TextBox { Location = new Point(16, 30), Size = new Size(120, 26), Text = "主力电脑" };
-            var wolMac = new TextBox { Location = new Point(144, 30), Size = new Size(180, 26), Text = "AA:BB:CC:11:22:33" };
-            var wolAddBtn = new Button { Text = "保存并唤醒", Location = new Point(332, 28), Size = new Size(132, 30) };
-            _wolBox = new ListBox { Location = new Point(16, 68), Size = new Size(448, 196) };
-            wolAddBtn.Click += (s, e) =>
+            _cardWol = MakeCard("Wake-on-LAN 远程唤醒", "发送 102 字节局域网幻数包唤醒离线主机");
+            _wolNameBox = new TextBox { Text = "主力电脑", BorderStyle = BorderStyle.FixedSingle };
+            _wolMacBox = new TextBox { Text = "AA:BB:CC:11:22:33", BorderStyle = BorderStyle.FixedSingle };
+            _wolAddBtn = MakeBtn("保存并唤醒");
+            _wolBox = new ListBox { BorderStyle = BorderStyle.FixedSingle };
+            _wolAddBtn.Click += (s, e) =>
             {
                 try
                 {
-                    NetTools.SendWol(wolMac.Text.Trim(), "255.255.255.255");
-                    _cfg.WolDevices.Add(new Dictionary<string, object> { { "name", wolName.Text.Trim() }, { "mac", wolMac.Text.Trim() } });
+                    NetTools.SendWol(_wolMacBox.Text.Trim(), "255.255.255.255");
+                    _cfg.WolDevices.Add(new Dictionary<string, object> { { "name", _wolNameBox.Text.Trim() }, { "mac", _wolMacBox.Text.Trim() } });
                     _cfg.Save(_baseDir);
                     RefreshWolList();
                     MessageBox.Show("已发送 WOL 唤醒包！", "WOL");
                 }
                 catch (Exception ex) { MessageBox.Show("唤醒失败：" + ex.Message); }
             };
-            gWol.Controls.AddRange(new Control[] { wolName, wolMac, wolAddBtn, _wolBox });
+            _cardWol.Controls.AddRange(new Control[] { _wolNameBox, _wolMacBox, _wolAddBtn, _wolBox });
 
-            var gUf = new GroupBox { Text = "Ultra File（超级文件）远控传输集成", Location = new Point(18, 310), Size = new Size(958, 210) };
-            var ufInfo = new Label
+            _cardUf = MakeCard("Ultra File（超级文件）远控传输集成", "兼容 ultra-file-v1 12 位配对码与 SHA-256 分片校验");
+            _ufInfoLbl = new Label
             {
-                Text = "桌面远控窗口支持直接拖入文件以 P2P 保存到 Downloads\\WaterTubeRemote 并校验 SHA-256。\r\n跨公网与手机互传可直接打开 Ultra File（已更名 ultra-file）网页端生成 12 位配对码直传：",
-                Location = new Point(20, 32),
-                Size = new Size(910, 48)
+                Text = "远控桌面窗口可直接拖入任意文件 P2P 发送到远端 Downloads\\WaterTubeRemote。\r\n跨公网或手机互传可一键打开 Ultra File（已更名 ultra-file）网页直传：",
+                BackColor = Color.Transparent
             };
-            var ufWebBtn = new Button { Text = "打开 Ultra File（超级文件）网页直传", Location = new Point(20, 92), Size = new Size(280, 38), BackColor = Color.FromArgb(0, 73, 184), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
-            ufWebBtn.Click += (s, e) => Process.Start("https://watertube-bilibili.github.io/ultra-file/");
-            var ufOpenDlBtn = new Button { Text = "打开本机收件目录", Location = new Point(316, 92), Size = new Size(180, 38) };
-            ufOpenDlBtn.Click += (s, e) =>
+            _ufWebBtn = MakeBtn("打开 Ultra File（超级文件）网页直传", GlassBtnKind.Primary);
+            _ufWebBtn.Click += (s, e) => Process.Start("https://watertube-bilibili.github.io/ultra-file/");
+            _ufOpenDlBtn = MakeBtn("打开本机收件目录");
+            _ufOpenDlBtn.Click += (s, e) =>
             {
                 string dl = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "WaterTubeRemote");
                 Directory.CreateDirectory(dl);
                 Process.Start("explorer.exe", dl);
             };
-            gUf.Controls.AddRange(new Control[] { ufInfo, ufWebBtn, ufOpenDlBtn });
-            tLan.Controls.AddRange(new Control[] { gLan, gWol, gUf });
+            _cardUf.Controls.AddRange(new Control[] { _ufInfoLbl, _ufWebBtn, _ufOpenDlBtn });
+            _pages[1].Controls.AddRange(new Control[] { _cardLan, _cardWol, _cardUf });
 
-            // TAB 3: Custom Server
-            var gSrv = new GroupBox { Text = "公网自建信令服务器（支持 ws:// 与 wss://）", Location = new Point(18, 16), Size = new Size(958, 260) };
-            gSrv.Controls.Add(new Label { Text = "信令 WebSocket 地址：", Location = new Point(20, 38), AutoSize = true });
-            _wsUrlBox = new TextBox { Text = _cfg.CustomWsUrl, Location = new Point(20, 62), Size = new Size(640, 28), Font = new Font("Consolas", 10f) };
-            gSrv.Controls.Add(new Label { Text = "访问 Token（可选）：", Location = new Point(20, 106), AutoSize = true });
-            _wsTokenBox = new TextBox { Text = _cfg.CustomToken, UseSystemPasswordChar = true, Location = new Point(20, 130), Size = new Size(420, 28) };
-            var connWsBtn = new Button { Text = "保存并重连信令", Location = new Point(20, 180), Size = new Size(180, 36), BackColor = Color.FromArgb(0, 73, 184), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            connWsBtn.Click += (s, e) => { _cfg.CustomWsUrl = _wsUrlBox.Text.Trim(); _cfg.CustomToken = _wsTokenBox.Text.Trim(); _cfg.Save(_baseDir); ConnectSignalingAsync(); };
-            var pingBtn = new Button { Text = "测试信令 RTT 延迟", Location = new Point(216, 180), Size = new Size(170, 36) };
-            pingBtn.Click += (s, e) => { SendWsJson(new Dictionary<string, object> { { "type", "ping" }, { "ts", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() } }); };
-            gSrv.Controls.AddRange(new Control[] { _wsUrlBox, _wsTokenBox, connWsBtn, pingBtn });
-            tServer.Controls.Add(gSrv);
+            // TAB 2: Custom Signaling Server
+            _cardSrv = MakeCard("公网自建信令服务器", "支持 ws:// 与 wss:// · 留空则进入纯局域网直连模式");
+            _lblSrvUrl = new Label { Text = "信令 WebSocket 地址：", AutoSize = true, BackColor = Color.Transparent };
+            _wsUrlBox = new TextBox { Text = _cfg.CustomWsUrl, BorderStyle = BorderStyle.FixedSingle };
+            _lblSrvTok = new Label { Text = "访问 Token（可选）：", AutoSize = true, BackColor = Color.Transparent };
+            _wsTokenBox = new TextBox { Text = _cfg.CustomToken, UseSystemPasswordChar = true, BorderStyle = BorderStyle.FixedSingle };
+            _connWsBtn = MakeBtn("保存并重连信令", GlassBtnKind.Primary);
+            _connWsBtn.Click += (s, e) => { _cfg.CustomWsUrl = _wsUrlBox.Text.Trim(); _cfg.CustomToken = _wsTokenBox.Text.Trim(); _cfg.Save(_baseDir); ConnectSignalingAsync(); };
+            _pingBtn = MakeBtn("测试信令 RTT 延迟");
+            _pingBtn.Click += (s, e) => { SendWsJson(new Dictionary<string, object> { { "type", "ping" }, { "ts", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() } }); };
+            _srvHintLbl = new Label { Text = "提示：当公网信令暂不可达时，软件会自动使用局域网直连通道，绝不影响同网段远控。", BackColor = Color.Transparent };
+            _cardSrv.Controls.AddRange(new Control[] { _lblSrvUrl, _wsUrlBox, _lblSrvTok, _wsTokenBox, _connWsBtn, _pingBtn, _srvHintLbl });
+            _pages[2].Controls.Add(_cardSrv);
 
-            // TAB 4: Security & Silent Auto-Update
-            var gPerm = new GroupBox { Text = "被控端安全授权策略", Location = new Point(18, 16), Size = new Size(460, 480) };
-            var cbCtrl = new CheckBox { Text = "允许远程鼠标与键盘控制", Checked = _cfg.AllowControl, Location = new Point(20, 40), AutoSize = true };
-            var cbFile = new CheckBox { Text = "允许 P2P 双向文件传输", Checked = _cfg.AllowFiles, Location = new Point(20, 80), AutoSize = true };
-            var cbTerm = new CheckBox { Text = "允许远程终端 (PowerShell/CMD)", Checked = _cfg.AllowTerminal, Location = new Point(20, 120), AutoSize = true };
-            var cbRelay = new CheckBox { Text = "允许控制端发起接力远控交接 (A → B → C)", Checked = _cfg.AllowRelay, Location = new Point(20, 160), AutoSize = true };
-            var cbRest = new CheckBox { Text = "断开后自动恢复隐私屏与系统音量", Checked = _cfg.AutoRestore, Location = new Point(20, 200), AutoSize = true };
-            var cbAutoStart = new CheckBox { Text = "Windows 开机自启动", Checked = IsAutoStartEnabled(), Location = new Point(20, 240), AutoSize = true };
-            cbCtrl.CheckedChanged += (s, e) => { _cfg.AllowControl = cbCtrl.Checked; _cfg.Save(_baseDir); };
-            cbFile.CheckedChanged += (s, e) => { _cfg.AllowFiles = cbFile.Checked; _cfg.Save(_baseDir); };
-            cbTerm.CheckedChanged += (s, e) => { _cfg.AllowTerminal = cbTerm.Checked; _cfg.Save(_baseDir); };
-            cbRelay.CheckedChanged += (s, e) => { _cfg.AllowRelay = cbRelay.Checked; _cfg.Save(_baseDir); SendWsJson(new Dictionary<string, object> { { "type", "update-host" }, { "allowRelay", _cfg.AllowRelay } }); };
-            cbRest.CheckedChanged += (s, e) => { _cfg.AutoRestore = cbRest.Checked; _cfg.Save(_baseDir); };
-            cbAutoStart.CheckedChanged += (s, e) => SetAutoStart(cbAutoStart.Checked);
-            gPerm.Controls.AddRange(new Control[] { cbCtrl, cbFile, cbTerm, cbRelay, cbRest, cbAutoStart });
+            // TAB 3: Security & Auto-Update
+            _cardPerm = MakeCard("被控端安全授权策略", "细粒度控制远程键鼠、文件、终端与接力权限");
+            _cbCtrl = new CheckBox { Text = "允许远程鼠标与键盘控制", Checked = _cfg.AllowControl, AutoSize = true, BackColor = Color.Transparent };
+            _cbFile = new CheckBox { Text = "允许 P2P 双向文件传输", Checked = _cfg.AllowFiles, AutoSize = true, BackColor = Color.Transparent };
+            _cbTerm = new CheckBox { Text = "允许远程终端 (PowerShell/CMD)", Checked = _cfg.AllowTerminal, AutoSize = true, BackColor = Color.Transparent };
+            _cbRelay = new CheckBox { Text = "允许控制端发起接力远控交接 (A -> B -> C)", Checked = _cfg.AllowRelay, AutoSize = true, BackColor = Color.Transparent };
+            _cbRest = new CheckBox { Text = "断开后自动恢复隐私屏与系统音量", Checked = _cfg.AutoRestore, AutoSize = true, BackColor = Color.Transparent };
+            _cbAutoStart = new CheckBox { Text = "Windows 开机自启动", Checked = IsAutoStartEnabled(), AutoSize = true, BackColor = Color.Transparent };
+            _cbCtrl.CheckedChanged += (s, e) => { _cfg.AllowControl = _cbCtrl.Checked; _cfg.Save(_baseDir); };
+            _cbFile.CheckedChanged += (s, e) => { _cfg.AllowFiles = _cbFile.Checked; _cfg.Save(_baseDir); };
+            _cbTerm.CheckedChanged += (s, e) => { _cfg.AllowTerminal = _cbTerm.Checked; _cfg.Save(_baseDir); };
+            _cbRelay.CheckedChanged += (s, e) => { _cfg.AllowRelay = _cbRelay.Checked; _cfg.Save(_baseDir); SendWsJson(new Dictionary<string, object> { { "type", "update-host" }, { "allowRelay", _cfg.AllowRelay } }); };
+            _cbRest.CheckedChanged += (s, e) => { _cfg.AutoRestore = _cbRest.Checked; _cfg.Save(_baseDir); };
+            _cbAutoStart.CheckedChanged += (s, e) => SetAutoStart(_cbAutoStart.Checked);
+            _cardPerm.Controls.AddRange(new Control[] { _cbCtrl, _cbFile, _cbTerm, _cbRelay, _cbRest, _cbAutoStart });
 
-            var gUpd = new GroupBox { Text = "静默自动更新（绝不打断远控会话）", Location = new Point(496, 16), Size = new Size(480, 480) };
-            _updateBadgeLbl = new Label { Text = "当前版本 v" + AppVersion + " · 待检查", Location = new Point(20, 40), Size = new Size(430, 50) };
-            _updateBar = new ProgressBar { Location = new Point(20, 100), Size = new Size(436, 18), Visible = false };
-            _checkUpdBtn = new Button { Text = "检查更新", Location = new Point(20, 134), Size = new Size(130, 34) };
+            _cardUpd = MakeCard("静默自动更新", "自动区分 Win7 与 Win64 包 · 绝不打断正在远控的你");
+            _updateBadgeLbl = new Label { Text = "当前版本 v" + AppVersion + " · 待检查", BackColor = Color.Transparent };
+            _updateBar = new ProgressBar { Visible = false };
+            _checkUpdBtn = MakeBtn("检查更新");
             _checkUpdBtn.Click += (s, e) => CheckUpdateAsync();
-            _dlUpdBtn = new Button { Text = "后台下载新版", Location = new Point(164, 134), Size = new Size(130, 34), Visible = false, BackColor = Color.FromArgb(0, 73, 184), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            _dlUpdBtn = MakeBtn("后台下载新版", GlassBtnKind.Primary);
+            _dlUpdBtn.Visible = false;
             _dlUpdBtn.Click += (s, e) => DownloadUpdateAsync();
-            _applyUpdBtn = new Button { Text = "静默覆盖并重启", Location = new Point(308, 134), Size = new Size(148, 34), Visible = false, BackColor = Color.FromArgb(0, 73, 184), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            _applyUpdBtn = MakeBtn("静默覆盖并重启", GlassBtnKind.Primary);
+            _applyUpdBtn.Visible = false;
             _applyUpdBtn.Click += (s, e) => ApplyUpdate();
-            var cbAutoChk = new CheckBox { Text = "启动时静默检查更新", Checked = _cfg.AutoCheckUpdate, Location = new Point(20, 200), AutoSize = true };
-            var cbAutoDl = new CheckBox { Text = "发现新版后后台自动下载（下载完需手动确认重启）", Checked = _cfg.AutoDownloadUpdate, Location = new Point(20, 240), AutoSize = true };
-            cbAutoChk.CheckedChanged += (s, e) => { _cfg.AutoCheckUpdate = cbAutoChk.Checked; _cfg.Save(_baseDir); };
-            cbAutoDl.CheckedChanged += (s, e) => { _cfg.AutoDownloadUpdate = cbAutoDl.Checked; _cfg.Save(_baseDir); };
-            gUpd.Controls.AddRange(new Control[] { _updateBadgeLbl, _updateBar, _checkUpdBtn, _dlUpdBtn, _applyUpdBtn, cbAutoChk, cbAutoDl });
-            tSec.Controls.AddRange(new Control[] { gPerm, gUpd });
+            _cbAutoChk = new CheckBox { Text = "启动时静默检查更新", Checked = _cfg.AutoCheckUpdate, AutoSize = true, BackColor = Color.Transparent };
+            _cbAutoDl = new CheckBox { Text = "发现新版后后台自动下载（需手动确认重启）", Checked = _cfg.AutoDownloadUpdate, AutoSize = true, BackColor = Color.Transparent };
+            _cbAutoChk.CheckedChanged += (s, e) => { _cfg.AutoCheckUpdate = _cbAutoChk.Checked; _cfg.Save(_baseDir); };
+            _cbAutoDl.CheckedChanged += (s, e) => { _cfg.AutoDownloadUpdate = _cbAutoDl.Checked; _cfg.Save(_baseDir); };
+            _cardUpd.Controls.AddRange(new Control[] { _updateBadgeLbl, _updateBar, _checkUpdBtn, _dlUpdBtn, _applyUpdBtn, _cbAutoChk, _cbAutoDl });
+            _pages[3].Controls.AddRange(new Control[] { _cardPerm, _cardUpd });
 
-            Controls.Add(_tabs);
-            Controls.Add(topBar);
             RefreshWolList();
+        }
+
+        // Responsive Scaling & Reflow across 1120x720, Maximized & Fullscreen 1080p/4K!
+        private void ReflowLayout()
+        {
+            if (_pages[0] == null || ClientSize.Width < 400 || ClientSize.Height < 300) return;
+            SuspendLayout();
+
+            int navH = 64;
+            _navBar.Bounds = new Rectangle(0, 0, ClientSize.Width, navH);
+            foreach (var pg in _pages)
+            {
+                pg.Bounds = new Rectangle(0, navH, ClientSize.Width, Math.Max(420, ClientSize.Height - navH));
+            }
+
+            int availW = ClientSize.Width;
+            int availH = Math.Max(480, ClientSize.Height - navH);
+            int maxW = Math.Min(1340, Math.Max(840, availW - 48));
+            int ox = (availW - maxW) / 2;
+            int stageH = Math.Min(availH - 44, 700);
+            stageH = Math.Max(540, stageH);
+            int topPad = Math.Max(16, (availH - stageH) / 2);
+            int gap = Math.Max(18, Math.Min(28, availW / 55));
+
+            float scale = Math.Max(1.0f, Math.Min(1.20f, availW / 1240f));
+            foreach (var c in _allCards) c.SetHeaderFontScale(scale);
+
+            Font bodyF = new Font("Microsoft YaHei UI", 9.5f * scale);
+            Font boldF = new Font("Microsoft YaHei UI", 9.5f * scale, FontStyle.Bold);
+            Font bigNumF = new Font("Consolas", 23f * scale, FontStyle.Bold);
+            Font midNumF = new Font("Consolas", 18f * scale, FontStyle.Bold);
+            Font inputF = new Font("Consolas", 10.5f * scale);
+
+            int halfW = (maxW - gap) / 2;
+            int headerOff = (int)(82 * scale);
+
+            // Page 0: Connect & Relay
+            _cardHost.Bounds = new Rectangle(ox, topPad, halfW, stageH);
+            int hw = _cardHost.Width;
+            int btnW = (int)(122 * scale), btnH = (int)(34 * scale);
+            _lblHostCapId.Font = bodyF; _lblHostCapId.Location = new Point(22, headerOff + 4);
+            _devIdLbl.Font = bigNumF; _devIdLbl.Bounds = new Rectangle(22, headerOff + (int)(28 * scale), hw - btnW - 56, (int)(44 * scale));
+            _copyIdBtn.Font = boldF; _copyIdBtn.Bounds = new Rectangle(hw - btnW - 24, headerOff + (int)(32 * scale), btnW, btnH);
+
+            int yPass = headerOff + (int)(92 * scale);
+            _lblHostCapPass.Font = bodyF; _lblHostCapPass.Location = new Point(22, yPass);
+            _passLbl.Font = midNumF; _passLbl.Bounds = new Rectangle(22, yPass + (int)(26 * scale), hw - btnW - 56, (int)(38 * scale));
+            _refPassBtn.Font = boldF; _refPassBtn.Bounds = new Rectangle(hw - btnW - 24, yPass + (int)(26 * scale), btnW, btnH);
+
+            int yUn = yPass + (int)(84 * scale);
+            _lblHostCapUn.Font = bodyF; _lblHostCapUn.Location = new Point(22, yUn);
+            _unattendedBox.Font = inputF; _unattendedBox.Bounds = new Rectangle(22, yUn + (int)(28 * scale), hw - btnW - 56, (int)(32 * scale));
+            _saveUnBtn.Font = boldF; _saveUnBtn.Bounds = new Rectangle(hw - btnW - 24, yUn + (int)(26 * scale), btnW, btnH);
+
+            int yShare = yUn + (int)(86 * scale);
+            _shareBtn.Font = boldF; _shareBtn.Bounds = new Rectangle(22, yShare, hw - 46, (int)(44 * scale));
+            _bridgeLbl.Font = new Font("Microsoft YaHei UI", 8.5f * scale);
+            _bridgeLbl.Bounds = new Rectangle(22, yShare + (int)(56 * scale), hw - 46, (int)(48 * scale));
+
+            _cardCtrl.Bounds = new Rectangle(ox + halfW + gap, topPad, halfW, stageH);
+            int cw = _cardCtrl.Width;
+            int miniW = (int)(112 * scale);
+            _demoBtn.Font = new Font("Microsoft YaHei UI", 8.8f * scale, FontStyle.Bold); _demoBtn.Bounds = new Rectangle(cw - miniW * 2 - 32, 18, miniW, (int)(32 * scale));
+            _loopBtn.Font = new Font("Microsoft YaHei UI", 8.8f * scale, FontStyle.Bold); _loopBtn.Bounds = new Rectangle(cw - miniW - 22, 18, miniW, (int)(32 * scale));
+
+            int yCtrl = headerOff + 4;
+            int idBoxW = (int)((cw - 58) * 0.56f);
+            _lblCtrlId.Font = bodyF; _lblCtrlId.Location = new Point(22, yCtrl);
+            _targetIdBox.Font = inputF; _targetIdBox.Bounds = new Rectangle(22, yCtrl + (int)(26 * scale), idBoxW, (int)(32 * scale));
+            _lblCtrlPass.Font = bodyF; _lblCtrlPass.Location = new Point(22 + idBoxW + 14, yCtrl);
+            _targetPassBox.Font = inputF; _targetPassBox.Bounds = new Rectangle(22 + idBoxW + 14, yCtrl + (int)(26 * scale), cw - idBoxW - 60, (int)(32 * scale));
+
+            int yDial = yCtrl + (int)(74 * scale);
+            _dialBtn.Font = boldF; _dialBtn.Bounds = new Rectangle(22, yDial, cw - 46, (int)(42 * scale));
+
+            int yBat = yDial + (int)(58 * scale);
+            _lblCtrlBaton.Font = bodyF; _lblCtrlBaton.Location = new Point(22, yBat);
+            int claimW = (int)(136 * scale);
+            _batonInputBox.Font = inputF; _batonInputBox.Bounds = new Rectangle(22, yBat + (int)(26 * scale), cw - claimW - 58, (int)(32 * scale));
+            _claimBtn.Font = boldF; _claimBtn.Bounds = new Rectangle(cw - claimW - 24, yBat + (int)(24 * scale), claimW, btnH);
+
+            int yList = yBat + (int)(74 * scale);
+            _lblCtrlList.Font = bodyF; _lblCtrlList.Location = new Point(22, yList);
+            _onlinePeersBox.Font = bodyF;
+            _onlinePeersBox.Bounds = new Rectangle(22, yList + (int)(26 * scale), cw - 46, Math.Max(120, _cardCtrl.Height - yList - (int)(48 * scale)));
+
+            // Page 1: LAN + WOL + Ultra File
+            int topRowH = (int)(stageH * 0.56f);
+            int botRowH = stageH - topRowH - gap;
+            _cardLan.Bounds = new Rectangle(ox, topPad, halfW, topRowH);
+            _lanPeersBox.Font = bodyF; _lanPeersBox.Bounds = new Rectangle(22, headerOff + 4, _cardLan.Width - 46, Math.Max(80, topRowH - headerOff - (int)(66 * scale)));
+            _lanConnBtn.Font = boldF; _lanConnBtn.Bounds = new Rectangle(22, topRowH - (int)(54 * scale), _cardLan.Width - 46, (int)(38 * scale));
+
+            _cardWol.Bounds = new Rectangle(ox + halfW + gap, topPad, halfW, topRowH);
+            int ww = _cardWol.Width;
+            int wBtn = (int)(122 * scale), wName = (int)((ww - wBtn - 68) * 0.42f);
+            _wolNameBox.Font = bodyF; _wolNameBox.Bounds = new Rectangle(22, headerOff + 4, wName, (int)(32 * scale));
+            _wolMacBox.Font = inputF; _wolMacBox.Bounds = new Rectangle(22 + wName + 10, headerOff + 4, ww - wName - wBtn - 72, (int)(32 * scale));
+            _wolAddBtn.Font = boldF; _wolAddBtn.Bounds = new Rectangle(ww - wBtn - 24, headerOff + 2, wBtn, btnH);
+            _wolBox.Font = bodyF; _wolBox.Bounds = new Rectangle(22, headerOff + (int)(46 * scale), ww - 46, Math.Max(80, topRowH - headerOff - (int)(66 * scale)));
+
+            _cardUf.Bounds = new Rectangle(ox, topPad + topRowH + gap, maxW, botRowH);
+            _ufInfoLbl.Font = bodyF; _ufInfoLbl.Bounds = new Rectangle(22, headerOff + 4, maxW - 46, (int)(52 * scale));
+            _ufWebBtn.Font = boldF; _ufWebBtn.Bounds = new Rectangle(22, headerOff + (int)(64 * scale), (int)(296 * scale), (int)(40 * scale));
+            _ufOpenDlBtn.Font = boldF; _ufOpenDlBtn.Bounds = new Rectangle(22 + (int)(312 * scale), headerOff + (int)(64 * scale), (int)(192 * scale), (int)(40 * scale));
+
+            // Page 2: Custom Signaling Server
+            _cardSrv.Bounds = new Rectangle(ox, topPad, maxW, Math.Min(stageH, (int)(360 * scale)));
+            _lblSrvUrl.Font = bodyF; _lblSrvUrl.Location = new Point(22, headerOff + 6);
+            _wsUrlBox.Font = inputF; _wsUrlBox.Bounds = new Rectangle(22, headerOff + (int)(34 * scale), Math.Min(760, maxW - 46), (int)(34 * scale));
+            _lblSrvTok.Font = bodyF; _lblSrvTok.Location = new Point(22, headerOff + (int)(84 * scale));
+            _wsTokenBox.Font = inputF; _wsTokenBox.Bounds = new Rectangle(22, headerOff + (int)(112 * scale), Math.Min(500, maxW - 46), (int)(34 * scale));
+            _connWsBtn.Font = boldF; _connWsBtn.Bounds = new Rectangle(22, headerOff + (int)(164 * scale), (int)(190 * scale), (int)(40 * scale));
+            _pingBtn.Font = boldF; _pingBtn.Bounds = new Rectangle(22 + (int)(206 * scale), headerOff + (int)(164 * scale), (int)(180 * scale), (int)(40 * scale));
+            _srvHintLbl.Font = bodyF; _srvHintLbl.Bounds = new Rectangle(22, headerOff + (int)(222 * scale), maxW - 46, (int)(36 * scale));
+
+            // Page 3: Security & Auto-Update
+            _cardPerm.Bounds = new Rectangle(ox, topPad, halfW, stageH);
+            CheckBox[] cbs = new[] { _cbCtrl, _cbFile, _cbTerm, _cbRelay, _cbRest, _cbAutoStart };
+            for (int i = 0; i < cbs.Length; i++)
+            {
+                cbs[i].Font = bodyF;
+                cbs[i].Location = new Point(22, headerOff + 8 + i * (int)(44 * scale));
+            }
+
+            _cardUpd.Bounds = new Rectangle(ox + halfW + gap, topPad, halfW, stageH);
+            int uw = _cardUpd.Width;
+            _updateBadgeLbl.Font = bodyF; _updateBadgeLbl.Bounds = new Rectangle(22, headerOff + 6, uw - 46, (int)(50 * scale));
+            _updateBar.Bounds = new Rectangle(22, headerOff + (int)(62 * scale), uw - 46, (int)(18 * scale));
+            int uBtnW = (int)(134 * scale);
+            _checkUpdBtn.Font = boldF; _checkUpdBtn.Bounds = new Rectangle(22, headerOff + (int)(92 * scale), uBtnW, btnH + 2);
+            _dlUpdBtn.Font = boldF; _dlUpdBtn.Bounds = new Rectangle(22 + uBtnW + 12, headerOff + (int)(92 * scale), uBtnW, btnH + 2);
+            _applyUpdBtn.Font = boldF; _applyUpdBtn.Bounds = new Rectangle(22 + (uBtnW + 12) * 2, headerOff + (int)(92 * scale), uBtnW + 18, btnH + 2);
+            _cbAutoChk.Font = bodyF; _cbAutoChk.Location = new Point(22, headerOff + (int)(152 * scale));
+            _cbAutoDl.Font = bodyF; _cbAutoDl.Location = new Point(22, headerOff + (int)(196 * scale));
+
+            ResumeLayout(true);
+            Invalidate(true);
         }
 
         private void ApplyTheme()
         {
             bool dark = _cfg.Theme == "twilight";
-            BackColor = dark ? Color.FromArgb(9, 14, 26) : Color.FromArgb(242, 245, 250);
-            ForeColor = dark ? Color.FromArgb(248, 250, 252) : Color.FromArgb(11, 19, 36);
-            foreach (TabPage tp in _tabs.TabPages)
+            _navBar.Dark = dark;
+            _navBar.Invalidate();
+            foreach (var pg in _pages) { pg.Dark = dark; pg.Invalidate(); }
+            BackColor = dark ? Color.FromArgb(9, 14, 28) : Color.FromArgb(241, 246, 255);
+            ForeColor = dark ? Color.FromArgb(248, 250, 252) : Color.FromArgb(15, 23, 42);
+            Color inputBg = dark ? Color.FromArgb(15, 23, 42) : Color.White;
+            Color mutedFg = dark ? Color.FromArgb(148, 163, 184) : Color.FromArgb(71, 85, 105);
+
+            foreach (var c in _allCards)
             {
-                tp.BackColor = BackColor;
-                tp.ForeColor = ForeColor;
-                foreach (Control c in tp.Controls)
+                c.Dark = dark;
+                foreach (Control child in c.Controls)
                 {
-                    if (c is GroupBox)
+                    if (child is Label)
                     {
-                        c.BackColor = dark ? Color.FromArgb(18, 26, 43) : Color.White;
-                        c.ForeColor = ForeColor;
+                        child.ForeColor = (child == _bridgeLbl || child == _ufInfoLbl || child == _srvHintLbl) ? mutedFg : ForeColor;
+                    }
+                    else if (child is CheckBox)
+                    {
+                        child.ForeColor = ForeColor;
+                    }
+                    else if (child is TextBox || child is ListBox)
+                    {
+                        child.BackColor = inputBg;
+                        child.ForeColor = ForeColor;
                     }
                 }
+                c.Invalidate();
             }
+            foreach (var b in _allButtons)
+            {
+                b.Dark = dark;
+                b.Invalidate();
+            }
+            Invalidate(true);
         }
 
         private void RefreshWolList()
@@ -2203,11 +2987,21 @@ namespace WaterTubeDesktop
         private void ConnectSignalingAsync()
         {
             string url = (_cfg.CustomWsUrl ?? "").Trim();
-            if (string.IsNullOrEmpty(url)) { _wsStatusLbl.Text = "仅局域网直连模式"; return; }
+            if (string.IsNullOrEmpty(url))
+            {
+                _navBar.StatusText = "纯局域网直连";
+                _navBar.StatusDotColor = Color.FromArgb(14, 165, 233);
+                _navBar.Invalidate();
+                return;
+            }
             if (!string.IsNullOrEmpty(_cfg.CustomToken))
             {
                 url += (url.Contains("?") ? "&" : "?") + "token=" + Uri.EscapeDataString(_cfg.CustomToken);
             }
+            _navBar.StatusText = "正在连接信令…";
+            _navBar.StatusDotColor = Color.FromArgb(245, 158, 11);
+            _navBar.Invalidate();
+
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
@@ -2217,21 +3011,36 @@ namespace WaterTubeDesktop
                     _ws.OnClose -= HandleWsClose; _ws.OnClose += HandleWsClose;
                     _ws.Connect(url);
                 }
-                catch (Exception ex)
+                catch
                 {
-                    BeginInvoke((Action)(() => _wsStatusLbl.Text = "公网信令未连 (" + ex.Message + ") · 局域网可用"));
+                    if (!IsDisposed) BeginInvoke((Action)(() =>
+                    {
+                        _navBar.StatusText = "局域网直连就绪";
+                        _navBar.StatusDotColor = Color.FromArgb(14, 165, 233);
+                        _navBar.Invalidate();
+                    }));
                 }
             });
         }
 
         private void HandleWsOpen()
         {
-            BeginInvoke((Action)(() => _wsStatusLbl.Text = "信令在线：" + _cfg.CustomWsUrl));
+            if (!IsDisposed) BeginInvoke((Action)(() =>
+            {
+                _navBar.StatusText = "公网信令在线";
+                _navBar.StatusDotColor = Color.FromArgb(14, 218, 48);
+                _navBar.Invalidate();
+            }));
         }
 
         private void HandleWsClose(string reason)
         {
-            BeginInvoke((Action)(() => _wsStatusLbl.Text = "信令已断开 · 局域网直连可用"));
+            if (!IsDisposed) BeginInvoke((Action)(() =>
+            {
+                _navBar.StatusText = "局域网直连就绪";
+                _navBar.StatusDotColor = Color.FromArgb(14, 165, 233);
+                _navBar.Invalidate();
+            }));
         }
 
         public void SendWsJson(Dictionary<string, object> obj)
@@ -2409,7 +3218,7 @@ namespace WaterTubeDesktop
             }
             if (!_ws.IsConnected)
             {
-                MessageBox.Show("公网信令未连接，请切到「局域网」或先配置可用信令地址。", "提示");
+                MessageBox.Show("公网信令暂未就绪，请切到「局域网 · 超级文件」使用同网段免服务器直连，或在「自建服务器」配置可用信令节点。", "提示");
                 return;
             }
             SendWsJson(new Dictionary<string, object>
@@ -2515,7 +3324,7 @@ namespace WaterTubeDesktop
             _captureRunning = false;
         }
 
-        // Direct LAN UDP 8788 discovery + Direct TCP 8789 P2P server (zero 127.0.0.1!)
+        // Direct LAN UDP 8788 discovery + Direct TCP 8789 P2P server
         private NetworkStream _lanClientStream;
         private void SendLanJson(Dictionary<string, object> d)
         {
@@ -2775,7 +3584,7 @@ namespace WaterTubeDesktop
             }
             if (string.IsNullOrEmpty(_downloadedInstaller) || !File.Exists(_downloadedInstaller)) return;
             string launcher = Path.Combine(_baseDir, "WaterTubeRemote.exe");
-            string cmd = "ping -n 2 127.0.0.1 >nul & \"" + _downloadedInstaller + "\" --silent --shortcuts --dir=\"" + _baseDir + "\" & start \"\" \"" + launcher + "\"";
+            string cmd = "timeout /t 2 /nobreak >nul & \"" + _downloadedInstaller + "\" --silent --shortcuts --dir=\"" + _baseDir + "\" & start \"\" \"" + launcher + "\"";
             Process.Start(new ProcessStartInfo { FileName = "cmd.exe", Arguments = "/c " + cmd, WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
             ShutdownCleanly();
         }
@@ -2824,6 +3633,7 @@ namespace WaterTubeDesktop
     static class Program
     {
         private static Mutex _mutex;
+        private static EventWaitHandle _wakeEvent;
 
         [STAThread]
         static int Main(string[] args)
@@ -2831,6 +3641,7 @@ namespace WaterTubeDesktop
             Win32Native.EnableTlsForWin7();
             try { Win32Native.SetProcessDPIAware(); } catch { }
 
+            string previewDir = null;
             foreach (var a in args)
             {
                 if (a == "--self-test")
@@ -2840,21 +3651,69 @@ namespace WaterTubeDesktop
                     Console.WriteLine("NATIVE_SELF_TEST_OK monitors=" + mons.Count + " semver=" + sem + " os=" + Environment.OSVersion.Version);
                     return (mons.Count >= 1 && sem > 0) ? 0 : 1;
                 }
+                if (a.StartsWith("--render-preview=", StringComparison.OrdinalIgnoreCase))
+                {
+                    previewDir = a.Substring("--render-preview=".Length).Trim('"');
+                }
+            }
+
+            if (!string.IsNullOrEmpty(previewDir))
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                using (var f = new WaterTubeMainForm(AppDomain.CurrentDomain.BaseDirectory))
+                {
+                    f.RenderPreviewSnapshots(previewDir);
+                }
+                return 0;
             }
 
             bool createdNew;
             _mutex = new Mutex(true, "WaterTubeRemote_PureNative_v12", out createdNew);
             if (!createdNew)
             {
-                MessageBox.Show("WaterTube Remote 已在运行中，请在右下角系统托盘双击图标打开。", "WaterTube Remote", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                // Wake existing instance window to foreground cleanly
+                try
+                {
+                    using (var ev = EventWaitHandle.OpenExisting("WaterTubeRemote_WakeEvent_v12"))
+                    {
+                        ev.Set();
+                    }
+                }
+                catch
+                {
+                    MessageBox.Show("WaterTube Remote 已在后台运行，请在右下角系统托盘双击图标打开。", "WaterTube Remote", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
                 return 0;
             }
 
+            _wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "WaterTubeRemote_WakeEvent_v12");
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            Application.Run(new WaterTubeMainForm(baseDir));
+            var mainForm = new WaterTubeMainForm(baseDir);
+
+            var wakeThread = new Thread(() =>
+            {
+                while (true)
+                {
+                    try
+                    {
+                        _wakeEvent.WaitOne();
+                        if (!mainForm.IsDisposed && mainForm.IsHandleCreated)
+                        {
+                            mainForm.BeginInvoke((Action)(() => mainForm.RestoreFromTray()));
+                        }
+                    }
+                    catch { break; }
+                }
+            });
+            wakeThread.IsBackground = true;
+            wakeThread.Start();
+
+            Application.Run(mainForm);
             GC.KeepAlive(_mutex);
+            GC.KeepAlive(_wakeEvent);
             return 0;
         }
     }
