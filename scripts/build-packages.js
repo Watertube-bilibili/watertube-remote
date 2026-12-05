@@ -19,11 +19,12 @@ if (!csc) throw new Error('csc.exe not found');
 
 fs.mkdirSync(distDir, { recursive: true });
 const stageWin = path.join(distDir, '_stage_win');
+const stageWin7 = path.join(distDir, '_stage_win7');
 const stageSrv = path.join(distDir, '_stage_srv');
 const stageMac = path.join(distDir, '_stage_mac');
 const stageLin = path.join(distDir, '_stage_lin');
 
-for (const d of [stageWin, stageSrv, stageMac, stageLin]) {
+for (const d of [stageWin, stageWin7, stageSrv, stageMac, stageLin]) {
   fs.rmSync(d, { recursive: true, force: true });
   fs.mkdirSync(d, { recursive: true });
 }
@@ -50,37 +51,47 @@ function zipFolder(srcDir, outZip) {
   execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'inherit' });
 }
 
-// 2. Compile WaterTubeLauncher.cs -> _stage_win/WaterTubeRemote.exe
+// 2. Compile pure native WaterTubeDesktop.cs (zero WebView / zero 127.0.0.1 / zero Node.js)
 const icoPath = path.join(root, 'assets', 'icon.ico');
-execFileSync(
-  csc,
-  [
-    '/nologo',
-    '/optimize+',
-    '/target:winexe',
-    `/win32icon:${icoPath}`,
-    '/r:System.dll',
-    '/r:System.Drawing.dll',
-    '/r:System.Windows.Forms.dll',
-    `/out:${path.join(stageWin, 'WaterTubeRemote.exe')}`,
-    path.join(nativeDir, 'WaterTubeLauncher.cs')
-  ],
-  { stdio: 'inherit' }
-);
-
-// 3. Win64 Portable & Standalone Server
-for (const item of ['server', 'public', 'scripts', 'assets', 'package.json', 'icon.svg', 'README.md']) {
-  copyRec(item, stageWin);
+const desktopSrc = path.join(nativeDir, 'WaterTubeDesktop.cs');
+function compileDesktop(outExe, platform) {
+  execFileSync(
+    csc,
+    [
+      '/nologo',
+      '/optimize+',
+      `/platform:${platform}`,
+      '/target:winexe',
+      `/win32icon:${icoPath}`,
+      '/r:System.dll',
+      '/r:System.Core.dll',
+      '/r:System.Drawing.dll',
+      '/r:System.Windows.Forms.dll',
+      '/r:System.Web.Extensions.dll',
+      `/out:${outExe}`,
+      desktopSrc
+    ],
+    { stdio: 'inherit' }
+  );
 }
-copyRec(path.join('native', 'WaterTubeHost.exe'), stageWin);
+compileDesktop(path.join(stageWin, 'WaterTubeRemote.exe'), 'x64');
+compileDesktop(path.join(stageWin7, 'WaterTubeRemote.exe'), 'anycpu');
+
+// 3. Win64 & Win7 Pure Native Portable + Standalone Signaling Server
+for (const item of ['assets', 'icon.svg', 'README.md']) {
+  copyRec(item, stageWin);
+  copyRec(item, stageWin7);
+}
 
 for (const item of ['server', 'public', 'deploy', 'package.json', 'icon.svg', 'README.md']) {
   copyRec(item, stageSrv);
 }
 
 const winZip = path.join(distDir, 'WaterTube-Remote-Win64-Portable.zip');
+const win7Zip = path.join(distDir, 'WaterTube-Remote-Win7-Portable.zip');
 const srvZip = path.join(distDir, 'WaterTube-Server-Standalone.zip');
 zipFolder(stageWin, winZip);
+zipFolder(stageWin7, win7Zip);
 zipFolder(stageSrv, srvZip);
 
 // 4. macOS Portable App Bundle (.app inside zip; auto-compiles swift helper on first launch)
@@ -168,33 +179,39 @@ wait $SRV_PID\n`
 const linZip = path.join(distDir, 'WaterTube-Remote-Linux-Portable.zip');
 zipFolder(stageLin, linZip);
 
-// 6. Compile SetupInstaller.exe embedding Portable.zip
+// 6. Compile SetupInstaller.exe embedding Portable.zip (Win64 + Win7 SP1+)
 const setupExe = path.join(distDir, 'WaterTube-Remote-Win64-Setup.exe');
-execFileSync(
-  csc,
-  [
-    '/nologo',
-    '/optimize+',
-    '/target:winexe',
-    `/win32icon:${icoPath}`,
-    '/r:System.dll',
-    '/r:System.Drawing.dll',
-    '/r:System.Windows.Forms.dll',
-    '/r:System.IO.Compression.dll',
-    '/r:System.IO.Compression.FileSystem.dll',
-    '/r:Microsoft.CSharp.dll',
-    `/resource:${winZip},Payload.zip`,
-    `/out:${setupExe}`,
-    path.join(nativeDir, 'SetupInstaller.cs')
-  ],
-  { stdio: 'inherit' }
-);
+const setupWin7Exe = path.join(distDir, 'WaterTube-Remote-Win7-Setup.exe');
+function compileSetup(outExe, payloadZip, platform) {
+  execFileSync(
+    csc,
+    [
+      '/nologo',
+      '/optimize+',
+      `/platform:${platform}`,
+      '/target:winexe',
+      `/win32icon:${icoPath}`,
+      '/r:System.dll',
+      '/r:System.Drawing.dll',
+      '/r:System.Windows.Forms.dll',
+      '/r:System.IO.Compression.dll',
+      '/r:System.IO.Compression.FileSystem.dll',
+      '/r:Microsoft.CSharp.dll',
+      `/resource:${payloadZip},Payload.zip`,
+      `/out:${outExe}`,
+      path.join(nativeDir, 'SetupInstaller.cs')
+    ],
+    { stdio: 'inherit' }
+  );
+}
+compileSetup(setupExe, winZip, 'x64');
+compileSetup(setupWin7Exe, win7Zip, 'anycpu');
 
-for (const d of [stageWin, stageSrv, stageMac, stageLin]) {
+for (const d of [stageWin, stageWin7, stageSrv, stageMac, stageLin]) {
   fs.rmSync(d, { recursive: true, force: true });
 }
 
-for (const f of [setupExe, winZip, macZip, linZip, srvZip]) {
+for (const f of [setupExe, setupWin7Exe, winZip, win7Zip, macZip, linZip, srvZip]) {
   const s = fs.statSync(f);
   console.log(`[pack] ${path.basename(f)}: ${(s.size / 1024).toFixed(1)} KB`);
 }

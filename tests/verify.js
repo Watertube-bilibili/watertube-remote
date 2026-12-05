@@ -324,6 +324,69 @@ function connectWs(url) {
 
     hostR.close(); ctrlA.close(); ctrlB.close(); ctrlC.close();
     console.log('   OK: 3-Node Relay Handoff (A -> B -> C -> A), single-use baton & allowRelay guard verified.');
+
+    console.log('8. Verifying Ultra File integration, native-win32 session relay & Win64/Win7 v1.2.0 packages...');
+    const ufRes = await httpRequest(`http://127.0.0.1:${info.port}/js/ultra-file.js`);
+    assert.strictEqual(ufRes.status, 200);
+    assert(ufRes.body.includes('ultra-file-v1'), 'ultra-file.js missing ultra-file-v1 protocol');
+
+    const nativeHost = await connectWs(wsUrl);
+    await nativeHost.nextMsg();
+    nativeHost.send(JSON.stringify({
+      type: 'register-host',
+      deviceId: '991100881',
+      passcode: '654321',
+      hostname: 'WIN7-NATIVE',
+      clientType: 'native-win32',
+      allowRelay: true,
+      monitors
+    }));
+    await nativeHost.nextMsg(); // host-registered
+
+    const webCtrl = await connectWs(wsUrl);
+    await webCtrl.nextMsg();
+    webCtrl.send(JSON.stringify({
+      type: 'connect-request',
+      targetId: '991100881',
+      passcode: '654321',
+      ctrlDeviceId: '991100882',
+      ctrlHostname: 'WEB-CTRL'
+    }));
+    const nAcc = await nextOfType(webCtrl, 'connect-accepted');
+    await nextOfType(nativeHost, 'incoming-session');
+    assert.strictEqual(nAcc.clientType, 'native-win32');
+
+    // Relay native-frame, native-input, native-meta, native-bulk
+    nativeHost.send(JSON.stringify({ type: 'native-frame', sessionId: nAcc.sessionId, payload: { jpegB64: 'AA==', width: 1280, height: 720 } }));
+    const rFrame = await nextOfType(webCtrl, 'native-frame');
+    assert.strictEqual(rFrame.payload.width, 1280);
+
+    webCtrl.send(JSON.stringify({ type: 'native-input', sessionId: nAcc.sessionId, payload: { kind: 'mouse', action: 'move', x: 0.5, y: 0.5 } }));
+    const rInput = await nextOfType(nativeHost, 'native-input');
+    assert.strictEqual(rInput.payload.kind, 'mouse');
+
+    nativeHost.send(JSON.stringify({ type: 'native-meta', sessionId: nAcc.sessionId, payload: { codec: 'native-gdi-jpeg' } }));
+    const rMeta = await nextOfType(webCtrl, 'native-meta');
+    assert.strictEqual(rMeta.payload.codec, 'native-gdi-jpeg');
+
+    webCtrl.send(JSON.stringify({ type: 'native-bulk', sessionId: nAcc.sessionId, payload: { kind: 'clipboard-text', text: 'ultra-file-test' } }));
+    const rBulk = await nextOfType(nativeHost, 'native-bulk');
+    assert.strictEqual(rBulk.payload.text, 'ultra-file-test');
+
+    nativeHost.close();
+    webCtrl.close();
+
+    const distFiles = [
+      'WaterTube-Remote-Win64-Setup.exe',
+      'WaterTube-Remote-Win7-Setup.exe',
+      'WaterTube-Remote-Win64-Portable.zip',
+      'WaterTube-Remote-Win7-Portable.zip'
+    ];
+    for (const f of distFiles) {
+      const p = path.join(root, 'dist', f);
+      assert(fs.existsSync(p) && fs.statSync(p).size > 10000, `Missing or empty package: ${f}`);
+    }
+    console.log('   OK: Ultra File serving, native-win32 relay (frame/input/meta/bulk) & Win64/Win7 dist packages verified.');
   } finally {
     await srv.stop();
   }

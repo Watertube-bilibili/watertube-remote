@@ -6,4 +6,5 @@ node_modules/
 native/*.exe
 assets/
 dist/
+videos/
 *.log

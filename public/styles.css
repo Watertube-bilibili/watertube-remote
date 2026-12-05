@@ -784,6 +784,7 @@ html[data-theme="pearl"] .remote-stage .lg-popover {
 }
 
 #remote-video,
+#remote-native-canvas,
 #demo-desktop-canvas {
   display: block;
   max-width: 100vw;
@@ -1246,6 +1247,21 @@ html[data-theme="pearl"] .remote-stage .lg-popover {
   align-items: center;
   gap: 8px;
   margin-top: 4px;
+}
+
+.uf-card {
+  margin-top: 20px;
+}
+.uf-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.inline-link {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Toast Notification Droplet Pill */

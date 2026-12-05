@@ -272,6 +272,7 @@ function createSignalingServer(options = {}) {
         hostname: h.hostname,
         monitors: h.monitors || [],
         mac: h.mac || '',
+        clientType: h.clientType || 'web',
         allowRelay: h.allowRelay !== false,
         online: true
       });
@@ -366,6 +367,7 @@ function createSignalingServer(options = {}) {
             hostname: peer.hostname,
             monitors: Array.isArray(msg.monitors) ? msg.monitors : [],
             mac: String(msg.mac || ''),
+            clientType: String(msg.clientType || 'web'),
             allowRelay: msg.allowRelay !== undefined ? Boolean(msg.allowRelay) : true,
             ws,
             peerId
@@ -402,6 +404,7 @@ function createSignalingServer(options = {}) {
               hostname: h.hostname,
               monitors: h.monitors || [],
               mac: h.mac || '',
+              clientType: h.clientType || 'web',
               allowRelay: h.allowRelay !== false,
               online: true
             });
@@ -461,6 +464,7 @@ function createSignalingServer(options = {}) {
             hostPeerId: hostEntry.peerId,
             hostname: hostEntry.hostname,
             monitors: hostEntry.monitors || [],
+            clientType: hostEntry.clientType || 'web',
             mode: msg.mode || 'desktop',
             allowRelay: hostEntry.allowRelay !== false,
             relayChain: initialChain
@@ -655,6 +659,7 @@ function createSignalingServer(options = {}) {
             hostPeerId: baton.hostPeerId,
             hostname: baton.hostHostname,
             monitors: baton.hostMonitors || [],
+            clientType: hostEntry ? hostEntry.clientType || 'web' : 'web',
             mode: baton.mode || 'desktop',
             allowRelay: hostEntry ? hostEntry.allowRelay !== false : true,
             isRelayHandoff: true,
@@ -689,14 +694,19 @@ function createSignalingServer(options = {}) {
           break;
         }
 
-        case 'signal': {
+        case 'signal':
+        case 'native-frame':
+        case 'native-input':
+        case 'native-meta':
+        case 'native-bulk': {
           const sess = sessions.get(msg.sessionId);
           if (!sess) return;
+          if (peerId !== sess.ctrlPeerId && peerId !== sess.hostPeerId) return;
           const destPeerId = peerId === sess.ctrlPeerId ? sess.hostPeerId : sess.ctrlPeerId;
           const destPeer = peers.get(destPeerId);
           if (destPeer) {
             safeSend(destPeer.ws, {
-              type: 'signal',
+              type: msg.type,
               sessionId: sess.sessionId,
               fromPeerId: peerId,
               payload: msg.payload

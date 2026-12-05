@@ -31,7 +31,7 @@ namespace WaterTubeSetup
 
         public InstallerForm()
         {
-            Text = "WaterTube Remote v1.0.0 安装向导";
+            Text = "WaterTube Remote v1.2.0 安装向导";
             ClientSize = new Size(560, 380);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -56,7 +56,7 @@ namespace WaterTubeSetup
             };
             var subtitle = new Label
             {
-                Text = "超轻量 WebRTC P2P 远程控制 · 系统托盘常驻 + 网页端免安装双通",
+                Text = "纯原生轻量远控 · 零 127.0.0.1 / 零 WebView · 接力远控 & Ultra File",
                 Font = new Font("Microsoft YaHei UI", 9f),
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Location = new Point(26, 44),
@@ -369,7 +369,7 @@ namespace WaterTubeSetup
                     if (reg != null)
                     {
                         reg.SetValue("DisplayName", "WaterTube Remote");
-                        reg.SetValue("DisplayVersion", "1.1.0");
+                        reg.SetValue("DisplayVersion", "1.2.0");
                         reg.SetValue("Publisher", "WaterTube");
                         reg.SetValue("InstallLocation", installDir);
                         reg.SetValue("DisplayIcon", iconPath);

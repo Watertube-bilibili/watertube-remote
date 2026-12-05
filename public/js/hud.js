@@ -76,9 +76,14 @@
     const stageWrap = document.getElementById('stage-canvas-wrap');
     const streamTransform = document.getElementById('stream-transform');
     const videoEl = document.getElementById('remote-video');
+    const nativeCanvasEl = document.getElementById('remote-native-canvas');
     const canvasEl = document.getElementById('annotation-canvas');
     const ctx = canvasEl.getContext('2d');
     const zoomReadout = document.getElementById('zoom-readout');
+
+    function getActiveSurfaceEl() {
+      return nativeCanvasEl && !nativeCanvasEl.classList.contains('is-hidden') ? nativeCanvasEl : videoEl;
+    }
 
     const hudPill = document.getElementById('hud-pill');
     makeDraggable(hudAnchor, hudDrag, true, () => hudPill);
@@ -278,9 +283,10 @@
       }
     });
 
-    // Mouse / Wheel on Remote Video
+    // Mouse / Wheel on Remote Video or Native Desktop Canvas
     function getNormalizedCoords(clientX, clientY) {
-      const rect = videoEl.getBoundingClientRect();
+      const surface = getActiveSurfaceEl();
+      const rect = surface.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return { x: 0.5, y: 0.5 };
       const x = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
       const y = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
@@ -288,30 +294,83 @@
     }
 
     let lastMoveSent = 0;
-    videoEl.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch' || state.inputMode !== 'control' || rtc.role !== 'controller') return;
-      const now = performance.now();
-      if (now - lastMoveSent < 12) return;
-      lastMoveSent = now;
-      const pt = getNormalizedCoords(e.clientX, e.clientY);
-      rtc.sendMouseFast({ type: 'move', x: pt.x, y: pt.y, monitor: state.monitorIndex });
-    });
+    let touchState = { x: 0.5, y: 0.5, startX: 0, startY: 0, startTime: 0, moved: false, count: 0 };
 
-    videoEl.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch' || state.inputMode !== 'control' || rtc.role !== 'controller') return;
-      const pt = getNormalizedCoords(e.clientX, e.clientY);
-      const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left';
-      rtc.sendEvent({ type: 'mouse', button, action: 'down', x: pt.x, y: pt.y, monitor: state.monitorIndex });
-    });
+    function bindSurfaceInput(targetEl) {
+      if (!targetEl) return;
+      targetEl.addEventListener('pointermove', (e) => {
+        if (e.pointerType === 'touch' || state.inputMode !== 'control' || rtc.role !== 'controller') return;
+        const now = performance.now();
+        if (now - lastMoveSent < 12) return;
+        lastMoveSent = now;
+        const pt = getNormalizedCoords(e.clientX, e.clientY);
+        rtc.sendMouseFast({ type: 'move', x: pt.x, y: pt.y, monitor: state.monitorIndex });
+      });
 
-    videoEl.addEventListener('pointerup', (e) => {
-      if (e.pointerType === 'touch' || state.inputMode !== 'control' || rtc.role !== 'controller') return;
-      const pt = getNormalizedCoords(e.clientX, e.clientY);
-      const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left';
-      rtc.sendEvent({ type: 'mouse', button, action: 'up', x: pt.x, y: pt.y, monitor: state.monitorIndex });
-    });
+      targetEl.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch' || state.inputMode !== 'control' || rtc.role !== 'controller') return;
+        const pt = getNormalizedCoords(e.clientX, e.clientY);
+        const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left';
+        rtc.sendEvent({ type: 'mouse', button, action: 'down', x: pt.x, y: pt.y, monitor: state.monitorIndex });
+      });
 
-    videoEl.addEventListener('contextmenu', (e) => e.preventDefault());
+      targetEl.addEventListener('pointerup', (e) => {
+        if (e.pointerType === 'touch' || state.inputMode !== 'control' || rtc.role !== 'controller') return;
+        const pt = getNormalizedCoords(e.clientX, e.clientY);
+        const button = e.button === 2 ? 'right' : e.button === 1 ? 'middle' : 'left';
+        rtc.sendEvent({ type: 'mouse', button, action: 'up', x: pt.x, y: pt.y, monitor: state.monitorIndex });
+      });
+
+      targetEl.addEventListener('contextmenu', (e) => e.preventDefault());
+
+      targetEl.addEventListener('touchstart', (e) => {
+        if (state.inputMode !== 'control' || rtc.role !== 'controller') return;
+        touchState.count = e.touches.length;
+        touchState.startX = e.touches[0].clientX;
+        touchState.startY = e.touches[0].clientY;
+        touchState.lastX = e.touches[0].clientX;
+        touchState.lastY = e.touches[0].clientY;
+        touchState.startTime = performance.now();
+        touchState.moved = false;
+        if (!state.touchTrackpad && e.touches.length === 1) {
+          const pt = getNormalizedCoords(e.touches[0].clientX, e.touches[0].clientY);
+          touchState.x = pt.x;
+          touchState.y = pt.y;
+          rtc.sendMouseFast({ type: 'move', x: pt.x, y: pt.y, monitor: state.monitorIndex });
+        }
+      }, { passive: true });
+
+      targetEl.addEventListener('touchmove', (e) => {
+        if (state.inputMode !== 'control' || rtc.role !== 'controller') return;
+        e.preventDefault();
+        const dx = e.touches[0].clientX - touchState.lastX;
+        const dy = e.touches[0].clientY - touchState.lastY;
+        touchState.lastX = e.touches[0].clientX;
+        touchState.lastY = e.touches[0].clientY;
+        if (Math.hypot(e.touches[0].clientX - touchState.startX, e.touches[0].clientY - touchState.startY) > 6) {
+          touchState.moved = true;
+        }
+        if (e.touches.length === 2) {
+          rtc.sendEvent({ type: 'wheel', dx: Math.round(dx * 2), dy: Math.round(dy * 2) });
+        } else if (state.touchTrackpad) {
+          touchState.x = Math.max(0, Math.min(1, touchState.x + dx / Math.max(320, targetEl.clientWidth)));
+          touchState.y = Math.max(0, Math.min(1, touchState.y + dy / Math.max(240, targetEl.clientHeight)));
+          rtc.sendMouseFast({ type: 'move', x: touchState.x, y: touchState.y, monitor: state.monitorIndex });
+        }
+      }, { passive: false });
+
+      targetEl.addEventListener('touchend', () => {
+        if (state.inputMode !== 'control' || rtc.role !== 'controller') return;
+        const elapsed = performance.now() - touchState.startTime;
+        if (!touchState.moved && elapsed < 280) {
+          const btn = touchState.count >= 2 ? 'right' : 'left';
+          rtc.sendEvent({ type: 'mouse', button: btn, action: 'click', x: touchState.x, y: touchState.y, monitor: state.monitorIndex });
+        }
+      });
+    }
+
+    bindSurfaceInput(videoEl);
+    bindSurfaceInput(nativeCanvasEl);
 
     stageWrap.addEventListener('wheel', (e) => {
       if (rtc.role !== 'controller') return;
@@ -328,60 +387,14 @@
       }
     }, { passive: false });
 
-    // Mobile Touch Trackpad & Direct Mode
-    let touchState = { x: 0.5, y: 0.5, startX: 0, startY: 0, startTime: 0, moved: false, count: 0 };
-    videoEl.addEventListener('touchstart', (e) => {
-      if (state.inputMode !== 'control' || rtc.role !== 'controller') return;
-      touchState.count = e.touches.length;
-      touchState.startX = e.touches[0].clientX;
-      touchState.startY = e.touches[0].clientY;
-      touchState.lastX = e.touches[0].clientX;
-      touchState.lastY = e.touches[0].clientY;
-      touchState.startTime = performance.now();
-      touchState.moved = false;
-      if (!state.touchTrackpad && e.touches.length === 1) {
-        const pt = getNormalizedCoords(e.touches[0].clientX, e.touches[0].clientY);
-        touchState.x = pt.x;
-        touchState.y = pt.y;
-        rtc.sendMouseFast({ type: 'move', x: pt.x, y: pt.y, monitor: state.monitorIndex });
-      }
-    }, { passive: true });
-
-    videoEl.addEventListener('touchmove', (e) => {
-      if (state.inputMode !== 'control' || rtc.role !== 'controller') return;
-      e.preventDefault();
-      const dx = e.touches[0].clientX - touchState.lastX;
-      const dy = e.touches[0].clientY - touchState.lastY;
-      touchState.lastX = e.touches[0].clientX;
-      touchState.lastY = e.touches[0].clientY;
-      if (Math.hypot(e.touches[0].clientX - touchState.startX, e.touches[0].clientY - touchState.startY) > 6) {
-        touchState.moved = true;
-      }
-      if (e.touches.length === 2) {
-        rtc.sendEvent({ type: 'wheel', dx: Math.round(dx * 2), dy: Math.round(dy * 2) });
-      } else if (state.touchTrackpad) {
-        touchState.x = Math.max(0, Math.min(1, touchState.x + dx / Math.max(320, videoEl.clientWidth)));
-        touchState.y = Math.max(0, Math.min(1, touchState.y + dy / Math.max(240, videoEl.clientHeight)));
-        rtc.sendMouseFast({ type: 'move', x: touchState.x, y: touchState.y, monitor: state.monitorIndex });
-      }
-    }, { passive: false });
-
-    videoEl.addEventListener('touchend', () => {
-      if (state.inputMode !== 'control' || rtc.role !== 'controller') return;
-      const elapsed = performance.now() - touchState.startTime;
-      if (!touchState.moved && elapsed < 280) {
-        const btn = touchState.count >= 2 ? 'right' : 'left';
-        rtc.sendEvent({ type: 'mouse', button: btn, action: 'click', x: touchState.x, y: touchState.y, monitor: state.monitorIndex });
-      }
-    });
-
     // Collaborative Annotation Canvas
     let drawing = false;
     let currentStroke = null;
     function syncCanvasSize() {
-      if (videoEl.clientWidth > 0 && videoEl.clientHeight > 0) {
-        canvasEl.width = videoEl.clientWidth;
-        canvasEl.height = videoEl.clientHeight;
+      const s = getActiveSurfaceEl();
+      if (s.clientWidth > 0 && s.clientHeight > 0) {
+        canvasEl.width = s.clientWidth;
+        canvasEl.height = s.clientHeight;
       }
     }
     window.addEventListener('resize', syncCanvasSize);
