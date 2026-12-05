@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="pearl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>WaterTube Remote — P2P 远程控制</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#eef4ff" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+<!--
+THESIS: Apple iOS 27 Spatial Liquid Glass remote desktop workbench uniting zero-install WebRTC P2P control, self-hosted signaling, and a draggable UU-style telemetry HUD in <500 KB, refusing neon-green dark clichés.
+OWN-WORLD: Luminous Pearl Ice (default) and Sapphire Twilight spatial meshes; refractive optical glass sheets with crisp top specular Fresnel rims, layered depth shadows, Apple Sapphire (#007AFF/#3898FF) state accents, tabular monospace telemetry, and uniform 1.75px stroke SVG icons.
+STORY: Host shares their 9-digit Device ID and passcode or starts desktop capture; Controller dials in or clicks a discovered LAN peer to enter an instant full-bleed P2P viewport governed by a draggable Liquid Glass HUD capsule.
+FIRST VIEWPORT: Top floating Liquid Glass capsule bar (brand, 4 tabs, server state, theme switch) above a balanced two-column glass deck (Left: Host Pass & share readiness; Right: Remote Dialer & LAN Radar).
+FORM: Operate-mode spatial desktop console (seed 418a484e, user-pinned iOS 27 Liquid Glass override).
+FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md
+-->
+
+  <!-- Ambient Spatial Light Mesh (pure background depth, pointer-events none) -->
+  <div class="spatial-backdrop" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <!-- Top Floating Liquid Glass Capsule Bar -->
+  <header class="top-chrome">
+    <div class="glass-capsule nav-shell">
+      <div class="brand-lockup">
+        <img src="./icon.svg" alt="WaterTube Remote" class="brand-logo" width="32" height="32" />
+        <div class="brand-text">
+          <span class="brand-name">WaterTube Remote</span>
+          <span class="brand-sub" id="runtime-mode-label">P2P 远程控制</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="主导航">
+        <button type="button" class="nav-tab is-active" data-tab="connect">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="3"/><path d="M8 21h8M12 17v4"/></svg>
+          <span>远程连接</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="lan">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+          <span>局域网 · 唤醒</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="server">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/></svg>
+          <span>自建服务器</span>
+        </button>
+        <button type="button" class="nav-tab" data-tab="security">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <span>安全权限</span>
+        </button>
+      </nav>
+
+      <div class="chrome-actions">
+        <div class="status-pill" id="signal-status-pill" title="信令连接状态">
+          <span class="status-dot" id="signal-dot"></span>
+          <span class="mono-num" id="signal-status-text">连接信令中…</span>
+        </div>
+        <button type="button" id="theme-toggle-btn" class="glass-icon-btn" title="切换冰川晨曦 / 深海星云" aria-label="切换主题">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <span id="theme-label">冰川</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace Container -->
+  <main class="workspace" id="dashboard-view">
+    <!-- TAB 1: Connect & Share -->
+    <section class="tab-panel is-active" id="panel-connect" aria-label="远程连接">
+      <div class="split-grid">
+        <!-- Left Glass Sheet: Host Identity -->
+        <article class="glass-sheet specular-track">
+          <div class="sheet-head">
+            <div>
+              <h1 class="sheet-title">允许被远控</h1>
+              <p class="sheet-desc">分享本机设备码与动态密码，或用手机浏览器直接扫码/打开局域网地址控制。</p>
+            </div>
+            <span class="badge-chip" id="host-ready-badge">未开启共享源</span>
+          </div>
+
+          <div class="credential-block">
+            <div class="cred-row">
+              <span class="cred-label">本机设备码</span>
+              <div class="cred-value-wrap">
+                <code class="device-code mono-num" id="my-device-id">--- --- ---</code>
+                <button type="button" class="glass-mini-btn" id="copy-id-btn" title="复制设备码">
+                  <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span>复制</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="cred-row">
+              <span class="cred-label">动态连接密码</span>
+              <div class="cred-value-wrap">
+                <code class="pass-code mono-num" id="my-passcode">------</code>
+                <button type="button" class="glass-mini-btn" id="refresh-pass-btn" title="刷新密码">
+                  <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                  <span>换一个</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="cred-row">
+              <label class="cred-label" for="unattended-pass-input">固定无人值守密码</label>
+              <div class="cred-value-wrap">
+                <input id="unattended-pass-input" type="password" class="glass-input compact-input" placeholder="可选：设置固定访问密码" autocomplete="off" />
+                <button type="button" class="glass-mini-btn" id="save-unattended-btn">保存</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="host-share-actions">
+            <button type="button" class="primary-sapphire-btn" id="start-host-share-btn">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 2v10"/><path d="m17 7-5-5-5 5"/><rect x="3" y="14" width="18" height="7" rx="2"/></svg>
+              <span id="start-host-share-text">开启桌面共享源（准备被控）</span>
+            </button>
+            <button type="button" class="glass-btn" id="copy-lan-url-btn">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              <span class="mono-num" id="lan-web-url">http://127.0.0.1:8787</span>
+            </button>
+          </div>
+          <p class="hint-line" id="host-bridge-status">正在检测本机桌面输入与多屏桥接能力…</p>
+        </article>
+
+        <!-- Right Glass Sheet: Remote Dialer & Online Peers -->
+        <article class="glass-sheet specular-track">
+          <div class="sheet-head">
+            <div>
+              <h2 class="sheet-title">控制远程电脑</h2>
+              <p class="sheet-desc">输入伙伴设备码建立 P2P 直连，或直接点击下方在线设备极速进入。</p>
+            </div>
+            <button type="button" class="glass-mini-btn" id="loopback-test-btn" title="用本机作为演练目标快速体验远控界面">
+              <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              <span>本机回环演练</span>
+            </button>
+          </div>
+
+          <form id="connect-form" class="dialer-form">
+            <div class="input-row">
+              <div class="field-group">
+                <label for="target-id-input">远程设备码</label>
+                <input id="target-id-input" type="text" class="glass-input mono-num" placeholder="例如 826 419 503" maxlength="13" required />
+              </div>
+              <div class="field-group pass-field">
+                <label for="target-pass-input">连接密码</label>
+                <input id="target-pass-input" type="password" class="glass-input mono-num" placeholder="6位密码" required />
+              </div>
+            </div>
+
+            <div class="dialer-footer">
+              <div class="segmented-control" role="radiogroup" aria-label="连接模式">
+                <button type="button" class="seg-btn is-selected" data-conn-mode="desktop">远程桌面</button>
+                <button type="button" class="seg-btn" data-conn-mode="terminal">仅远程终端</button>
+              </div>
+              <button type="submit" class="primary-sapphire-btn" id="connect-submit-btn">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                <span>建立 P2P 远控</span>
+              </button>
+            </div>
+          </form>
+
+          <div class="inline-peers">
+            <div class="subhead-row">
+              <h3 class="sub-title">当前信令在线设备</h3>
+              <button type="button" class="glass-mini-btn" id="refresh-peers-btn">刷新</button>
+            </div>
+            <div id="online-peers-list" class="peer-list">
+              <div class="empty-state">暂无其他在线设备，可点击右上角“本机回环演练”立即体验完整 HUD 与控制流。</div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 2: LAN Discovery & Wake-on-LAN -->
+    <section class="tab-panel" id="panel-lan" aria-label="局域网与唤醒">
+      <div class="split-grid">
+        <article class="glass-sheet specular-track">
+          <div class="sheet-head">
+            <div>
+              <h2 class="sheet-title">局域网自动发现</h2>
+              <p class="sheet-desc">同一子网内开启 WaterTube Remote 的电脑会自动出现在此处（UDP 8788）。</p>
+            </div>
+            <button type="button" class="glass-mini-btn" id="refresh-lan-btn">扫描</button>
+          </div>
+          <div id="lan-peers-list" class="peer-list">
+            <div class="empty-state">正在监听局域网广播…</div>
+          </div>
+        </article>
+
+        <article class="glass-sheet specular-track">
+          <div class="sheet-head">
+            <div>
+              <h2 class="sheet-title">网络唤醒开机 (WOL)</h2>
+              <p class="sheet-desc">保存目标电脑网卡 MAC 地址，通过局域网幻数包一键远程开机。</p>
+            </div>
+          </div>
+
+          <form id="wol-form" class="wol-form">
+            <div class="input-row">
+              <div class="field-group">
+                <label for="wol-name-input">设备备注</label>
+                <input id="wol-name-input" type="text" class="glass-input" placeholder="例如 主力工作站" required />
+              </div>
+              <div class="field-group">
+                <label for="wol-mac-input">MAC 地址</label>
+                <input id="wol-mac-input" type="text" class="glass-input mono-num" placeholder="AA:BB:CC:11:22:33" required />
+              </div>
+            </div>
+            <div class="input-row">
+              <div class="field-group">
+                <label for="wol-bcast-input">广播地址</label>
+                <input id="wol-bcast-input" type="text" class="glass-input mono-num" value="255.255.255.255" />
+              </div>
+              <div class="field-group wol-btn-col">
+                <button type="submit" class="primary-sapphire-btn">保存并测试唤醒</button>
+              </div>
+            </div>
+          </form>
+
+          <div id="wol-saved-list" class="peer-list"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 3: Custom Signaling Server & STUN/TURN -->
+    <section class="tab-panel" id="panel-server" aria-label="自建服务器">
+      <div class="split-grid">
+        <article class="glass-sheet specular-track">
+          <div class="sheet-head">
+            <div>
+              <h2 class="sheet-title">信令服务器设置</h2>
+              <p class="sheet-desc">默认使用本机内嵌信令；也可指向你自己部署的公网 WebSocket 信令实现跨网 P2P 打洞。</p>
+            </div>
+          </div>
+
+          <div class="field-stack">
+            <div class="segmented-control" id="server-mode-switch">
+              <button type="button" class="seg-btn is-selected" data-srv-mode="local">本机内置信令</button>
+              <button type="button" class="seg-btn" data-srv-mode="custom">自定义自建服务器</button>
+            </div>
+
+            <div class="field-group">
+              <label for="custom-ws-url">信令地址 (ws:// 或 wss://)</label>
+              <input id="custom-ws-url" type="url" class="glass-input mono-num" placeholder="wss://remote.example.com/ws" />
+            </div>
+
+            <div class="field-group">
+              <label for="custom-ws-token">访问密钥 Token（可选）</label>
+              <input id="custom-ws-token" type="password" class="glass-input mono-num" placeholder="与服务器 SIGNAL_TOKEN 一致" />
+            </div>
+
+            <div class="action-strip">
+              <button type="button" class="primary-sapphire-btn" id="apply-server-btn">保存并重连信令</button>
+              <button type="button" class="glass-btn" id="preset-rainyun-btn">填入雨云重庆节点</button>
+              <button type="button" class="glass-btn" id="test-ice-btn">检测信令与 ICE 打洞</button>
+            </div>
+            <p class="hint-line">提示：若使用 HTTPS 网页版（如 GitHub Pages），浏览器安全策略要求信令为 <code>wss://</code>；若连接 <code>ws://183.66.27.19:40767</code> 明文信令，请直接打开雨云节点网页或使用桌面端 / Android APP。</p>
+
+            <div class="diag-box" id="diag-result-box">
+              <div class="diag-line">信令延迟：<span class="mono-num" id="diag-ws-rtt">--</span></div>
+              <div class="diag-line">ICE 候选：<span class="mono-num" id="diag-ice-summary">点击“检测信令与 ICE 打洞”查看 host / srflx / relay 打洞状态</span></div>
+            </div>
+          </div>
+        </article>
+
+        <article class="glass-sheet specular-track">
+          <div class="sheet-head">
+            <div>
+              <h2 class="sheet-title">STUN / TURN 穿透节点与自建命令</h2>
+              <p class="sheet-desc">可添加自己的 Coturn / Cloudflare TURN 节点，确保对称型 NAT 下也能稳定连通。</p>
+            </div>
+          </div>
+
+          <div class="field-stack">
+            <div class="field-group">
+              <label for="ice-servers-json">ICE 服务器 JSON 配置</label>
+              <textarea id="ice-servers-json" class="glass-textarea mono-num" rows="5"></textarea>
+            </div>
+            <div class="action-strip">
+              <button type="button" class="glass-btn" id="save-ice-btn">保存 ICE 配置</button>
+              <button type="button" class="glass-btn" id="reset-ice-btn">恢复默认 STUN</button>
+            </div>
+            <div class="selfhost-box">
+              <div class="sub-title">自己的服务器一键启动命令（仅需 Node.js，零依赖）</div>
+              <code class="cmd-snippet mono-num" id="selfhost-cmd">PORT=8787 SIGNAL_TOKEN=mysecret node server/signaling-server.js</code>
+              <button type="button" class="glass-mini-btn" id="copy-selfhost-btn">复制命令</button>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 4: Host Security Permissions -->
+    <section class="tab-panel" id="panel-security" aria-label="安全权限">
+      <article class="glass-sheet single-sheet specular-track">
+        <div class="sheet-head">
+          <div>
+            <h2 class="sheet-title">被控端安全与授权策略</h2>
+            <p class="sheet-desc">仅在桌面本地客户端生效，远端浏览器无法越权修改以下保护开关。</p>
+          </div>
+        </div>
+
+        <div class="switch-list">
+          <label class="switch-row">
+            <div>
+              <div class="switch-title">允许远程鼠标与键盘控制</div>
+              <div class="switch-sub">关闭后所有远控连接将自动强制处于“仅看”状态</div>
+            </div>
+            <input type="checkbox" class="ios-switch" id="perm-control" checked />
+          </label>
+          <label class="switch-row">
+            <div>
+              <div class="switch-title">允许 P2P 双向文件传输</div>
+              <div class="switch-sub">允许远端上传文件至 Downloads/WaterTubeRemote 及浏览下载本机文件</div>
+            </div>
+            <input type="checkbox" class="ios-switch" id="perm-files" checked />
+          </label>
+          <label class="switch-row">
+            <div>
+              <div class="switch-title">允许免图形远程终端 (PowerShell)</div>
+              <div class="switch-sub">授权控制端开启远程命令行会话进行运维排障</div>
+            </div>
+            <input type="checkbox" class="ios-switch" id="perm-terminal" checked />
+          </label>
+          <label class="switch-row">
+            <div>
+              <div class="switch-title">允许 TCP 端口映射隧道</div>
+              <div class="switch-sub">允许将远端本地服务（如 3389 / 22 / 开发端口）转发至控制端</div>
+            </div>
+            <input type="checkbox" class="ios-switch" id="perm-tunnel" checked />
+          </label>
+          <label class="switch-row">
+            <div>
+              <div class="switch-title">断开后自动恢复隐私屏与系统音量</div>
+              <div class="switch-sub">连接异常中断时自动解除隐私黑屏、恢复静音并释放按键状态</div>
+            </div>
+            <input type="checkbox" class="ios-switch" id="perm-restore" checked />
+          </label>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- Active Remote Desktop Session Viewport (Hidden until session active) -->
+  <section class="remote-stage is-hidden" id="remote-stage" aria-label="远程桌面视口">
+    <div class="stage-canvas-wrap" id="stage-canvas-wrap">
+      <div class="stream-transform" id="stream-transform">
+        <video id="remote-video" autoplay playsinline muted></video>
+        <canvas id="annotation-canvas"></canvas>
+      </div>
+      <div class="drop-overlay is-hidden" id="drop-overlay">
+        <div class="glass-sheet drop-card">松开鼠标即可通过 P2P 发送文件至被控电脑</div>
+      </div>
+    </div>
+
+    <!-- UU-Style Draggable Liquid Glass Capsule HUD -->
+    <div class="hud-anchor" id="hud-anchor">
+      <div class="glass-capsule hud-pill" id="hud-pill">
+        <button type="button" class="hud-drag-handle" id="hud-drag-handle" title="按住拖动悬浮球">
+          <img src="./icon.svg" alt="" width="20" height="20" />
+          <span class="hud-badge mono-num" id="hud-conn-type">P2P</span>
+          <span class="hud-stats mono-num" id="hud-telemetry">--ms · -- FPS · -- Mbps</span>
+        </button>
+
+        <div class="hud-quick-actions">
+          <button type="button" class="hud-btn" id="hud-expand-btn" title="画质与功能菜单">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>调控</span>
+          </button>
+          <button type="button" class="hud-btn" id="hud-files-btn" title="P2P 双向文件传输">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
+            <span>文件</span>
+          </button>
+          <button type="button" class="hud-btn" id="hud-devtools-btn" title="远程终端与端口映射">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span>终端</span>
+          </button>
+          <button type="button" class="hud-btn" id="hud-gamepad-btn" title="虚拟键鼠 / WASD 悬浮盘">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg>
+            <span>云键位</span>
+          </button>
+          <button type="button" class="hud-btn is-danger" id="hud-disconnect-btn" title="断开连接">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            <span>断开</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Expandable Liquid Glass HUD Popover -->
+      <div class="glass-sheet hud-popover is-hidden" id="hud-popover">
+        <div class="popover-section">
+          <div class="popover-label">画质档位</div>
+          <div class="chip-group" id="quality-chips">
+            <button type="button" class="glass-chip has-tooltip" data-quality="unlimited" data-tooltip="让画质自己飞，不限制" title="让画质自己飞，不限制">不限制</button>
+            <button type="button" class="glass-chip is-active" data-quality="native">原画</button>
+            <button type="button" class="glass-chip" data-quality="1080p">1080P</button>
+            <button type="button" class="glass-chip" data-quality="720p">720P</button>
+            <button type="button" class="glass-chip" data-quality="540p">540P</button>
+          </div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label">帧率上限</div>
+          <div class="chip-group" id="fps-chips">
+            <button type="button" class="glass-chip" data-fps="30">30 FPS</button>
+            <button type="button" class="glass-chip is-active" data-fps="60">60 FPS</button>
+            <button type="button" class="glass-chip" data-fps="144">144 FPS</button>
+          </div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label">码率策略</div>
+          <div class="chip-group" id="bitrate-chips">
+            <button type="button" class="glass-chip is-active" data-bitrate="auto">自适应</button>
+            <button type="button" class="glass-chip" data-bitrate="2000">2M</button>
+            <button type="button" class="glass-chip" data-bitrate="8000">8M</button>
+            <button type="button" class="glass-chip" data-bitrate="20000">20M</button>
+            <button type="button" class="glass-chip" data-bitrate="50000">50M</button>
+          </div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label">操控模式 · 缩放 <span class="mono-num" id="zoom-readout">100%</span></div>
+          <div class="chip-group" id="mode-chips">
+            <button type="button" class="glass-chip is-active" data-input-mode="control">键鼠控制</button>
+            <button type="button" class="glass-chip" data-input-mode="view" title="快捷键 Ctrl+Shift+V">观看模式</button>
+            <button type="button" class="glass-chip" data-input-mode="annotate">画笔批注</button>
+          </div>
+        </div>
+
+        <div class="popover-section is-hidden" id="annotate-tools-row">
+          <div class="popover-label">批注工具</div>
+          <div class="chip-group">
+            <button type="button" class="glass-chip is-active" data-brush="pen">画笔</button>
+            <button type="button" class="glass-chip" data-brush="laser">激光笔</button>
+            <button type="button" class="glass-chip" id="annotate-clear-btn">清空</button>
+          </div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label">多屏切换与防护</div>
+          <div class="chip-group" id="monitor-chips"></div>
+          <div class="chip-group wrap-top">
+            <button type="button" class="glass-chip" id="toggle-privacy-btn">防窥隐私屏</button>
+            <button type="button" class="glass-chip" id="toggle-mute-btn">被控静音</button>
+            <button type="button" class="glass-chip" id="toggle-touch-mode-btn">触控板指针</button>
+            <button type="button" class="glass-chip" id="toggle-fullscreen-btn" title="Ctrl+Shift+F">全屏</button>
+          </div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label">快捷指令与剪贴板</div>
+          <div class="chip-group">
+            <button type="button" class="glass-chip" data-combo="showDesktop">Win+D</button>
+            <button type="button" class="glass-chip" data-combo="altTab">Alt+Tab</button>
+            <button type="button" class="glass-chip" data-combo="taskMgr">任务管理器</button>
+            <button type="button" class="glass-chip" id="sync-clipboard-btn">同步剪贴板</button>
+            <button type="button" class="glass-chip" id="mobile-kb-btn">呼出键盘</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hidden mobile keyboard capture input -->
+    <input type="text" id="mobile-kb-proxy" class="sr-only-input" aria-label="移动端键盘输入代理" />
+
+    <!-- Toggleable Translucent Liquid Glass Virtual Gamepad / WASD Pad -->
+    <div class="glass-sheet virtual-pad is-hidden" id="virtual-pad">
+      <div class="pad-header" id="virtual-pad-drag">
+        <span>虚拟键鼠云键位</span>
+        <button type="button" class="glass-mini-btn" id="close-pad-btn">关闭</button>
+      </div>
+      <div class="pad-body">
+        <div class="wasd-cluster">
+          <button type="button" class="pad-key k-w" data-vk="87">W</button>
+          <button type="button" class="pad-key k-a" data-vk="65">A</button>
+          <button type="button" class="pad-key k-s" data-vk="83">S</button>
+          <button type="button" class="pad-key k-d" data-vk="68">D</button>
+        </div>
+        <div class="action-cluster">
+          <button type="button" class="pad-key" data-vk="16">Shift</button>
+          <button type="button" class="pad-key" data-vk="32">Space</button>
+          <button type="button" class="pad-key" data-vk="69">E</button>
+          <button type="button" class="pad-key" data-vk="82">R</button>
+          <button type="button" class="pad-key" data-vk="70">F</button>
+          <button type="button" class="pad-key" data-vk="27">Esc</button>
+          <button type="button" class="pad-key" data-mouse-hold="left">左键</button>
+          <button type="button" class="pad-key" data-mouse-hold="right">右键</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Slide-Over Liquid Glass Drawer: File Transfer & Terminal/Port Forwarding -->
+    <aside class="glass-sheet side-drawer is-hidden" id="side-drawer" aria-label="扩展工具抽屉">
+      <div class="drawer-head">
+        <div class="segmented-control">
+          <button type="button" class="seg-btn is-selected" data-drawer-tab="files">双向文件</button>
+          <button type="button" class="seg-btn" data-drawer-tab="terminal">远程终端</button>
+          <button type="button" class="seg-btn" data-drawer-tab="tunnels">端口映射</button>
+        </div>
+        <button type="button" class="glass-mini-btn" id="close-drawer-btn">收起</button>
+      </div>
+
+      <!-- Files Tab -->
+      <div class="drawer-body" id="drawer-files">
+        <div class="upload-bar">
+          <label class="primary-sapphire-btn file-pick-btn">
+            <input type="file" id="file-upload-input" multiple hidden />
+            <span>选择文件发送至远端</span>
+          </label>
+          <button type="button" class="glass-mini-btn" id="remote-ls-refresh">刷新远端目录</button>
+        </div>
+        <div id="transfer-progress-list" class="transfer-list"></div>
+        <div class="remote-path-bar">
+          <button type="button" class="glass-mini-btn" id="remote-ls-up">上级</button>
+          <span class="mono-num remote-cwd" id="remote-cwd">--</span>
+        </div>
+        <div id="remote-files-list" class="file-list"></div>
+      </div>
+
+      <!-- Terminal Tab -->
+      <div class="drawer-body is-hidden" id="drawer-terminal">
+        <div class="term-actions">
+          <button type="button" class="primary-sapphire-btn" id="open-shell-btn">开启 PowerShell 会话</button>
+          <button type="button" class="glass-mini-btn" id="clear-shell-btn">清屏</button>
+        </div>
+        <pre id="terminal-output" class="terminal-screen mono-num"></pre>
+        <form id="terminal-form" class="term-input-row">
+          <input id="terminal-cmd-input" type="text" class="glass-input mono-num" placeholder="输入命令并回车 (例如 Get-Process)..." />
+          <button type="submit" class="glass-btn">发送</button>
+        </form>
+      </div>
+
+      <!-- Port Tunnel Tab -->
+      <div class="drawer-body is-hidden" id="drawer-tunnels">
+        <p class="sheet-desc">将远端电脑本地服务端口（如 3389 / 22 / 3000）安全映射至本机桌面端 127.0.0.1。</p>
+        <form id="tunnel-form" class="tunnel-form">
+          <input id="tunnel-local-port" type="number" class="glass-input mono-num" placeholder="本机端口 13389" required />
+          <input id="tunnel-remote-host" type="text" class="glass-input mono-num" value="127.0.0.1" required />
+          <input id="tunnel-remote-port" type="number" class="glass-input mono-num" placeholder="远端端口 3389" required />
+          <button type="submit" class="primary-sapphire-btn">创建映射</button>
+        </form>
+        <div id="tunnels-list" class="peer-list"></div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- Toast Notification Pill -->
+  <div class="glass-capsule toast-pill is-hidden" id="toast-pill" role="status" aria-live="polite"></div>
+
+  <script src="./js/webrtc.js"></script>
+  <script src="./js/hud.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

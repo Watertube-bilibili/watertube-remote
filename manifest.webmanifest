@@ -1,0 +1,16 @@
+{
+  "name": "WaterTube Remote",
+  "short_name": "WaterTube",
+  "description": "Ultra-compact WebRTC P2P remote PC controller",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#eef4ff",
+  "theme_color": "#eef4ff",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
