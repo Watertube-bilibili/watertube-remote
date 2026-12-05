@@ -47,11 +47,15 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
         </button>
         <button type="button" class="nav-tab lg-spring" data-tab="security">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <span>安全权限</span>
+          <span>安全与更新</span>
         </button>
       </nav>
 
       <div class="chrome-actions">
+        <button type="button" class="update-nav-pill lg-spring is-hidden" id="update-nav-pill" title="发现新版本，点击查看">
+          <span class="update-dot" aria-hidden="true"></span>
+          <span class="mono-num" id="update-nav-text">有新版本</span>
+        </button>
         <div class="status-pill" id="signal-status-pill" title="信令连接状态">
           <span class="status-dot" id="signal-dot"></span>
           <span class="mono-num" id="signal-status-text">连接信令中…</span>
@@ -169,12 +173,31 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
 
           <div class="inline-peers">
             <div class="subhead-row">
+              <h3 class="sub-title">接力远控 · 接棒</h3>
+              <span class="badge-chip">A → B → C</span>
+            </div>
+            <form id="relay-claim-form" class="relay-claim-row">
+              <input id="relay-baton-input" type="text" class="glass-input mono-num relay-code-input" placeholder="输入6位接力棒码（如 K7M9Q2）" maxlength="8" autocomplete="off" />
+              <button type="submit" class="glass-btn lg-spring" id="relay-claim-btn">接住控制权</button>
+            </form>
+          </div>
+
+          <div class="inline-peers">
+            <div class="subhead-row">
               <h3 class="sub-title">当前信令在线设备</h3>
               <button type="button" class="glass-mini-btn" id="refresh-peers-btn">刷新</button>
             </div>
             <div id="online-peers-list" class="peer-list">
               <div class="empty-state">暂无其他在线设备，可点击“预览悬浮球”或“本机回环演练”直接体验完整远控界面。</div>
             </div>
+          </div>
+
+          <div class="inline-peers is-hidden" id="recent-peers-wrap">
+            <div class="subhead-row">
+              <h3 class="sub-title">最近连接</h3>
+              <button type="button" class="glass-mini-btn" id="clear-recent-btn">清空</button>
+            </div>
+            <div id="recent-peers-list" class="peer-list"></div>
           </div>
         </article>
       </div>
@@ -299,54 +322,119 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
       </div>
     </section>
 
-    <!-- TAB 4: Host Security Permissions -->
-    <section class="tab-panel" id="panel-security" aria-label="安全权限">
-      <article class="surface-card single-sheet">
-        <div class="sheet-head">
-          <div>
-            <h2 class="sheet-title">被控端安全与授权策略</h2>
-            <p class="sheet-desc">仅在桌面本地客户端生效，远端浏览器无法越权修改以下保护开关。</p>
+    <!-- TAB 4: Host Security Permissions & Silent Auto-Updater -->
+    <section class="tab-panel" id="panel-security" aria-label="安全与更新">
+      <div class="split-grid">
+        <article class="surface-card">
+          <div class="sheet-head">
+            <div>
+              <h2 class="sheet-title">被控端安全与授权策略</h2>
+              <p class="sheet-desc">仅在桌面本地客户端生效，远端浏览器无法越权修改以下保护开关。</p>
+            </div>
           </div>
-        </div>
 
-        <div class="switch-list">
-          <label class="switch-row">
+          <div class="switch-list">
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">允许远程鼠标与键盘控制</div>
+                <div class="switch-sub">关闭后所有远控连接将自动强制处于“仅看”状态</div>
+              </div>
+              <input type="checkbox" class="ios-switch" id="perm-control" checked />
+            </label>
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">允许 P2P 双向文件传输</div>
+                <div class="switch-sub">允许远端上传文件至 Downloads/WaterTubeRemote 及浏览下载本机文件</div>
+              </div>
+              <input type="checkbox" class="ios-switch" id="perm-files" checked />
+            </label>
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">允许免图形远程终端 (PowerShell)</div>
+                <div class="switch-sub">授权控制端开启远程命令行会话进行运维排障</div>
+              </div>
+              <input type="checkbox" class="ios-switch" id="perm-terminal" checked />
+            </label>
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">允许 TCP 端口映射隧道</div>
+                <div class="switch-sub">允许将远端本地服务（如 3389 / 22 / 开发端口）转发至控制端</div>
+              </div>
+              <input type="checkbox" class="ios-switch" id="perm-tunnel" checked />
+            </label>
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">允许控制端发起接力远控交接</div>
+                <div class="switch-sub">开启后可将当前被控权限平顺交接给下一台授权控制端（A → B → C）</div>
+              </div>
+              <input type="checkbox" class="ios-switch" id="perm-relay" checked />
+            </label>
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">断开后自动恢复隐私屏与系统音量</div>
+                <div class="switch-sub">连接异常中断时自动解除隐私黑屏、恢复静音并释放按键状态</div>
+              </div>
+              <input type="checkbox" class="ios-switch" id="perm-restore" checked />
+            </label>
+          </div>
+        </article>
+
+        <article class="surface-card" id="update-card">
+          <div class="sheet-head">
             <div>
-              <div class="switch-title">允许远程鼠标与键盘控制</div>
-              <div class="switch-sub">关闭后所有远控连接将自动强制处于“仅看”状态</div>
+              <h2 class="sheet-title">静默自动更新</h2>
+              <p class="sheet-desc">克制检查 GitHub Release 新版本，远控会话进行中绝不强行打断。</p>
             </div>
-            <input type="checkbox" class="ios-switch" id="perm-control" checked />
-          </label>
-          <label class="switch-row">
-            <div>
-              <div class="switch-title">允许 P2P 双向文件传输</div>
-              <div class="switch-sub">允许远端上传文件至 Downloads/WaterTubeRemote 及浏览下载本机文件</div>
+            <span class="badge-chip mono-num" id="update-version-badge">v1.1.0</span>
+          </div>
+
+          <div class="credential-block">
+            <div class="cred-row">
+              <span class="cred-label">当前状态</span>
+              <span class="badge-chip" id="update-status-badge">等待检查</span>
             </div>
-            <input type="checkbox" class="ios-switch" id="perm-files" checked />
-          </label>
-          <label class="switch-row">
-            <div>
-              <div class="switch-title">允许免图形远程终端 (PowerShell)</div>
-              <div class="switch-sub">授权控制端开启远程命令行会话进行运维排障</div>
+            <div class="cred-row">
+              <span class="cred-label">最新版本</span>
+              <code class="mono-num" id="update-latest-version">v1.1.0</code>
             </div>
-            <input type="checkbox" class="ios-switch" id="perm-terminal" checked />
-          </label>
-          <label class="switch-row">
-            <div>
-              <div class="switch-title">允许 TCP 端口映射隧道</div>
-              <div class="switch-sub">允许将远端本地服务（如 3389 / 22 / 开发端口）转发至控制端</div>
+            <div class="cred-row is-hidden" id="update-progress-row">
+              <span class="cred-label" id="update-progress-label">下载进度</span>
+              <div class="update-progress-wrap">
+                <div class="update-progress-track">
+                  <div class="update-progress-fill" id="update-progress-fill" style="width: 0%"></div>
+                </div>
+                <span class="mono-num update-pct" id="update-progress-pct">0%</span>
+              </div>
             </div>
-            <input type="checkbox" class="ios-switch" id="perm-tunnel" checked />
-          </label>
-          <label class="switch-row">
-            <div>
-              <div class="switch-title">断开后自动恢复隐私屏与系统音量</div>
-              <div class="switch-sub">连接异常中断时自动解除隐私黑屏、恢复静音并释放按键状态</div>
-            </div>
-            <input type="checkbox" class="ios-switch" id="perm-restore" checked />
-          </label>
-        </div>
-      </article>
+          </div>
+
+          <p class="hint-line" id="update-notes-line">点击“检查更新”即可比对 GitHub Release 资产并支持一键后台下载。</p>
+
+          <div class="host-share-actions">
+            <button type="button" class="glass-btn lg-spring" id="check-update-btn">检查更新</button>
+            <button type="button" class="primary-sapphire-btn lg-spring is-hidden" id="download-update-btn">下载更新包</button>
+            <button type="button" class="primary-sapphire-btn lg-spring is-hidden" id="apply-update-btn">静默覆盖并重启</button>
+            <a class="glass-btn lg-spring" id="release-page-link" href="https://github.com/Watertube-bilibili/watertube-remote/releases" target="_blank" rel="noopener noreferrer">Release 页面</a>
+          </div>
+
+          <div class="switch-list update-prefs-list">
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">启动时静默检查更新</div>
+                <div class="switch-sub">仅在顶部栏显示轻量蓝点提示，不弹窗催促</div>
+              </div>
+              <input type="checkbox" class="ios-switch" id="pref-auto-check" checked />
+            </label>
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">发现新版本后后台自动下载</div>
+                <div class="switch-sub">下载完成后由你手动确认“静默覆盖并重启”</div>
+              </div>
+              <input type="checkbox" class="ios-switch" id="pref-auto-download" />
+            </label>
+          </div>
+        </article>
+      </div>
     </section>
   </main>
 
@@ -369,6 +457,7 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
         <button type="button" class="hud-drag-handle" id="hud-drag-handle" title="按住拖动悬浮球">
           <img src="./icon.svg" alt="" width="20" height="20" />
           <span class="hud-badge mono-num" id="hud-conn-type">P2P</span>
+          <span class="hud-badge mono-num is-hidden" id="hud-relay-badge">第 1 棒</span>
           <span class="hud-stats mono-num" id="hud-telemetry">--ms · -- FPS · -- Mbps</span>
         </button>
 
@@ -376,6 +465,10 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
           <button type="button" class="hud-btn lg-spring" id="hud-expand-btn" title="画质与功能菜单">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span>调控</span>
+          </button>
+          <button type="button" class="hud-btn lg-spring" id="hud-relay-btn" title="接力远控：把当前屏幕控制权交给下一台电脑">
+            <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15 21 21"/><path d="M4 4l5 5"/></svg>
+            <span>接力</span>
           </button>
           <button type="button" class="hud-btn lg-spring" id="hud-files-btn" title="P2P 双向文件传输">
             <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><polyline points="13 2 13 9 20 9"/></svg>
@@ -464,8 +557,36 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
             <button type="button" class="glass-chip" data-combo="showDesktop">Win+D</button>
             <button type="button" class="glass-chip" data-combo="altTab">Alt+Tab</button>
             <button type="button" class="glass-chip" data-combo="taskMgr">任务管理器</button>
+            <button type="button" class="glass-chip" data-combo="lock">锁屏 (Win+L)</button>
             <button type="button" class="glass-chip" id="sync-clipboard-btn">同步剪贴板</button>
             <button type="button" class="glass-chip" id="mobile-kb-btn">呼出键盘</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Relay Handoff Optical Liquid Glass Popover (Selective Layer: Tier 2) -->
+      <div class="lg-popover hud-popover is-hidden" id="hud-relay-popover">
+        <div class="popover-section">
+          <div class="subhead-row">
+            <div class="popover-label">接力远控轨迹链</div>
+            <button type="button" class="glass-mini-btn is-hidden" id="relay-return-prev-btn">回传上一棒</button>
+          </div>
+          <div class="relay-chain-view" id="relay-chain-view"></div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label">传给在线电脑（被控端不断屏直接无缝交接）</div>
+          <div class="peer-list" id="relay-peers-list"></div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label">或生成一次性 6 位接力棒码</div>
+          <div class="relay-baton-actions">
+            <button type="button" class="primary-sapphire-btn lg-spring" id="create-baton-btn">生成接力棒码</button>
+            <div class="relay-baton-readout is-hidden" id="relay-baton-box">
+              <code class="mono-num baton-code-text" id="baton-code-value">------</code>
+              <button type="button" class="glass-mini-btn" id="copy-baton-btn">复制</button>
+            </div>
           </div>
         </div>
       </div>
@@ -554,6 +675,16 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
       </div>
     </aside>
   </section>
+
+  <!-- Incoming Relay Handoff Floating Liquid Glass Invite Banner (Selective Layer: Tier 2) -->
+  <div class="lg-popover relay-invite-banner is-hidden" id="relay-invite-banner" role="dialog" aria-label="接力远控控制权邀请">
+    <div class="relay-invite-title" id="relay-invite-title">伙伴电脑正在将远控控制权接力给你</div>
+    <div class="relay-invite-sub" id="relay-invite-sub">目标主机：--</div>
+    <div class="relay-invite-actions">
+      <button type="button" class="primary-sapphire-btn lg-spring" id="accept-relay-invite-btn">接住接力棒</button>
+      <button type="button" class="glass-btn lg-spring" id="decline-relay-invite-btn">婉拒</button>
+    </div>
+  </div>
 
   <!-- Toast Notification Pill (Selective Layer: Tier 2) -->
   <div class="lg-capsule toast-pill is-hidden" id="toast-pill" role="status" aria-live="polite"></div>

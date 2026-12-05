@@ -34,6 +34,8 @@
       this._fps = 60;
       this._bitrateKbps = 'auto';
       this._incomingTransfers = new Map();
+      this.relayChain = [];
+      this.allowRelay = true;
     }
 
     setIceServers(list) {
@@ -109,6 +111,25 @@
         case 'session-ended':
           this.endSession(false);
           if (this.cb.onToast) this.cb.onToast('远控会话已结束');
+          break;
+        case 'relay-offer':
+          if (this.cb.onRelayOffer) this.cb.onRelayOffer(msg);
+          break;
+        case 'relay-sent':
+          if (this.cb.onRelaySent) this.cb.onRelaySent(msg);
+          break;
+        case 'relay-baton-created':
+          if (this.cb.onRelayBatonCreated) this.cb.onRelayBatonCreated(msg);
+          break;
+        case 'relay-handed-off':
+          this.endSession(false, { skipHostRestore: true });
+          if (this.cb.onRelayHandedOff) this.cb.onRelayHandedOff(msg);
+          break;
+        case 'relay-declined':
+          if (this.cb.onRelayDeclined) this.cb.onRelayDeclined(msg);
+          break;
+        case 'relay-error':
+          if (this.cb.onToast) this.cb.onToast(msg.error || '接力远控操作失败');
           break;
         case 'host-shell-data':
           this.sendBulk({ type: 'shell-data', sessionId: msg.sessionId, data: msg.data });
@@ -227,6 +248,8 @@
       this.role = 'controller';
       this.sessionId = info.sessionId;
       this.isLoopbackSession = Boolean(info.isLoopback);
+      this.relayChain = Array.isArray(info.relayChain) ? info.relayChain : [];
+      this.allowRelay = info.allowRelay !== false;
       this.remoteStream = new MediaStream();
 
       const pc = this._createPeerConnection();
@@ -249,17 +272,25 @@
         this.cb.onSessionStarted({
           role: 'controller',
           sessionId: this.sessionId,
+          targetId: info.targetId || '',
           hostname: info.hostname || info.targetId,
           monitors: info.monitors || [],
-          mode: info.mode || 'desktop'
+          mode: info.mode || 'desktop',
+          isRelayHandoff: Boolean(info.isRelayHandoff),
+          relayChain: this.relayChain,
+          allowRelay: this.allowRelay
         });
       }
     }
 
     async _startHostSession(info) {
+      if (info.isRelayHandoff && this.pc) {
+        this.endSession(false, { skipHostRestore: true, keepLocalStream: true });
+      }
       this.role = 'host';
       this.sessionId = info.sessionId;
       this.isLoopbackSession = Boolean(info.isLoopbackPair);
+      this.relayChain = Array.isArray(info.relayChain) ? info.relayChain : [];
 
       const pc = this._createPeerConnection();
       pc.ondatachannel = (ev) => {
@@ -283,6 +314,37 @@
           }
         }
       }
+      if (info.isRelayHandoff && this.cb.onToast) {
+        this.cb.onToast(`控制权已无感接力给第 ${this.relayChain.length || 2} 棒`);
+      }
+    }
+
+    requestRelayHandoff(targetDeviceId, note) {
+      if (!this.sessionId || this.role !== 'controller') return false;
+      this.sendSignal({ type: 'relay-handoff', sessionId: this.sessionId, targetDeviceId, note: note || '' });
+      return true;
+    }
+
+    createRelayBaton(note) {
+      if (!this.sessionId || this.role !== 'controller') return false;
+      this.sendSignal({ type: 'relay-create-baton', sessionId: this.sessionId, note: note || '' });
+      return true;
+    }
+
+    acceptRelayBaton(batonCode, deviceId, hostname) {
+      this.sendSignal({
+        type: 'relay-accept',
+        batonCode: String(batonCode || '').trim().toUpperCase(),
+        deviceId: deviceId || '',
+        hostname: hostname || ''
+      });
+    }
+
+    declineRelayBaton(batonCode) {
+      this.sendSignal({
+        type: 'relay-decline',
+        batonCode: String(batonCode || '').trim().toUpperCase()
+      });
     }
 
     async _handlePeerSignal(payload) {
@@ -497,7 +559,7 @@
       }, 1000);
     }
 
-    endSession(notifyPeer = true) {
+    endSession(notifyPeer = true, opts = {}) {
       if (notifyPeer && this.sessionId) {
         this.sendSignal({ type: 'end-session', sessionId: this.sessionId });
       }
@@ -517,7 +579,8 @@
       const prevRole = this.role;
       this.sessionId = null;
       this.role = null;
-      if (prevRole === 'host' && this.cb.onHostSessionEnded) {
+      this.relayChain = [];
+      if (prevRole === 'host' && !opts.skipHostRestore && this.cb.onHostSessionEnded) {
         this.cb.onHostSessionEnded();
       }
       if (this.cb.onSessionEnded) {
