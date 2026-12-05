@@ -233,6 +233,10 @@
       btnText.textContent = active ? '切换桌面共享源' : '开启桌面共享源（准备被控）';
     },
     onSessionStarted(info) {
+      const isNative = info.clientType === 'native-win32';
+      document.getElementById('remote-video').classList.toggle('is-hidden', isNative);
+      document.getElementById('remote-native-canvas')?.classList.toggle('is-hidden', !isNative);
+      document.getElementById('demo-desktop-canvas').classList.add('is-hidden');
       document.getElementById('remote-stage').classList.remove('is-hidden');
       hud.setMonitors(info.monitors || []);
       activeRelayChain = Array.isArray(info.relayChain) ? info.relayChain : [];
@@ -248,6 +252,23 @@
         openDrawer('terminal');
       }
     },
+    onNativeFrame(payload) {
+      const canvas = document.getElementById('remote-native-canvas');
+      if (!canvas || !payload || !payload.jpegBase64) return;
+      const ctx = canvas.getContext('2d');
+      const img = new Image();
+      img.onload = () => {
+        if (canvas.width !== img.naturalWidth || canvas.height !== img.naturalHeight) {
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+        }
+        ctx.drawImage(img, 0, 0);
+      };
+      img.src = 'data:image/jpeg;base64,' + payload.jpegBase64;
+    },
+    onNativeMonitors(monitors) {
+      hud.setMonitors(monitors || []);
+    },
     onRemoteStream(stream) {
       const vid = document.getElementById('remote-video');
       vid.srcObject = stream;
@@ -262,6 +283,7 @@
         document.getElementById('remote-stage').classList.add('is-hidden');
         document.getElementById('remote-video').srcObject = null;
         document.getElementById('remote-video').classList.remove('is-hidden');
+        document.getElementById('remote-native-canvas')?.classList.add('is-hidden');
         document.getElementById('demo-desktop-canvas').classList.add('is-hidden');
         document.getElementById('side-drawer').classList.add('is-hidden');
         document.getElementById('virtual-pad').classList.add('is-hidden');
@@ -1113,6 +1135,138 @@
         showToast('更新偏好已保存');
       } catch {}
     });
+  });
+
+  document.getElementById('drawer-ultrafile-btn')?.addEventListener('click', () => {
+    window.open('https://watertube-bilibili.github.io/ultra-file/', '_blank', 'noopener,noreferrer');
+  });
+
+  // Ultra File (ultra-file-v1 12-char pairing code P2P transfer)
+  let ufSession = null;
+  let ufMode = 'receive';
+  let ufSelectedFile = null;
+  let ufShareUrl = '';
+  let ufCodeRaw = '';
+
+  function ufSetStatus(msg) {
+    const el = document.getElementById('uf-status-line');
+    if (el) el.textContent = msg;
+  }
+
+  function ufResetUi() {
+    document.getElementById('uf-code-display').textContent = '— — —';
+    document.getElementById('uf-copy-code-btn').classList.add('is-hidden');
+    document.getElementById('uf-copy-link-btn').classList.add('is-hidden');
+    document.getElementById('uf-incoming-row').classList.add('is-hidden');
+    document.getElementById('uf-progress-row').classList.add('is-hidden');
+    ufCodeRaw = '';
+    ufShareUrl = '';
+  }
+
+  document.querySelectorAll('[data-uf-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (ufSession) {
+        ufSession.close();
+        ufSession = null;
+      }
+      ufMode = btn.dataset.ufMode;
+      document.querySelectorAll('[data-uf-mode]').forEach((b) => b.classList.toggle('is-selected', b === btn));
+      document.getElementById('uf-receive-pane').classList.toggle('is-hidden', ufMode !== 'receive');
+      document.getElementById('uf-send-pane').classList.toggle('is-hidden', ufMode !== 'send');
+      ufResetUi();
+    });
+  });
+
+  function ufStartSession(file, peerCode) {
+    if (!window.WaterTubeUltraFile) return showToast('Ultra File 模块未加载');
+    if (ufSession) ufSession.close();
+    ufResetUi();
+    ufSession = new window.WaterTubeUltraFile.UltraFileSession({
+      file,
+      peerCode,
+      iceServers: loadIceServers(),
+      callbacks: {
+        onStatus: ufSetStatus,
+        onCodeReady(info) {
+          ufCodeRaw = info.code;
+          ufShareUrl = info.shareUrl;
+          document.getElementById('uf-code-display').textContent = info.formatted;
+          document.getElementById('uf-copy-code-btn').classList.remove('is-hidden');
+          document.getElementById('uf-copy-link-btn').classList.remove('is-hidden');
+        },
+        onIncomingOffer(info) {
+          document.getElementById('uf-incoming-name').textContent = info.name;
+          document.getElementById('uf-incoming-size').textContent = info.sizeText;
+          document.getElementById('uf-incoming-row').classList.remove('is-hidden');
+        },
+        onProgress(p) {
+          document.getElementById('uf-progress-row').classList.remove('is-hidden');
+          document.getElementById('uf-progress-fill').style.width = `${p.pct}%`;
+          document.getElementById('uf-progress-pct').textContent = `${p.pct}%`;
+          document.getElementById('uf-meter').textContent =
+            `${window.WaterTubeUltraFile.sizeText(p.written)} / ${window.WaterTubeUltraFile.sizeText(p.total)}`;
+        },
+        onComplete(res) {
+          showToast(res.direction === 'receive' ? `Ultra File 已接收：${res.name}` : `Ultra File 已安全送达：${res.name}`);
+        },
+        onClose() {
+          ufSession = null;
+        }
+      }
+    });
+    try {
+      ufSession.start();
+    } catch (err) {
+      ufSetStatus(err.message);
+      showToast(err.message);
+      ufSession = null;
+    }
+  }
+
+  document.getElementById('uf-listen-btn')?.addEventListener('click', () => ufStartSession(null, ''));
+  document.getElementById('uf-copy-code-btn')?.addEventListener('click', () => {
+    if (ufCodeRaw) navigator.clipboard?.writeText(ufCodeRaw).then(() => showToast('已复制 12 位配对码'));
+  });
+  document.getElementById('uf-copy-link-btn')?.addEventListener('click', () => {
+    if (ufShareUrl) navigator.clipboard?.writeText(ufShareUrl).then(() => showToast('已复制 Ultra File 直传链接'));
+  });
+  document.getElementById('uf-accept-btn')?.addEventListener('click', () => {
+    document.getElementById('uf-incoming-row').classList.add('is-hidden');
+    ufSession?.accept().catch((err) => { ufSetStatus(err.message); showToast(err.message); });
+  });
+  document.getElementById('uf-reject-btn')?.addEventListener('click', () => {
+    document.getElementById('uf-incoming-row').classList.add('is-hidden');
+    ufSession?.reject();
+  });
+
+  const ufCard = document.getElementById('ultra-file-card');
+  const ufFileInput = document.getElementById('uf-file-input');
+  function ufPickFile(f) {
+    if (!f) return;
+    ufSelectedFile = f;
+    document.getElementById('uf-picked-name').textContent = `${f.name} (${window.WaterTubeUltraFile?.sizeText(f.size) || f.size})`;
+  }
+  ufFileInput?.addEventListener('change', (e) => ufPickFile(e.target.files[0]));
+  ufCard?.addEventListener('dragover', (e) => {
+    if (ufMode === 'send') e.preventDefault();
+  });
+  ufCard?.addEventListener('drop', (e) => {
+    if (ufMode !== 'send') return;
+    e.preventDefault();
+    if (e.dataTransfer?.files?.[0]) ufPickFile(e.dataTransfer.files[0]);
+  });
+  document.getElementById('uf-send-btn')?.addEventListener('click', () => {
+    const code = document.getElementById('uf-peer-input').value;
+    if (!ufSelectedFile) return showToast('请先选择待发送文件');
+    ufStartSession(ufSelectedFile, code);
+  });
+  document.getElementById('uf-cancel-btn')?.addEventListener('click', () => {
+    if (ufSession) {
+      ufSession.close();
+      ufSession = null;
+      ufResetUi();
+      ufSetStatus('已中止传输');
+    }
   });
 
   // Slide-over Drawer (Files, Terminal, TCP Tunnels)

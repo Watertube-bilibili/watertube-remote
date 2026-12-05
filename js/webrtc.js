@@ -36,6 +36,10 @@
       this._incomingTransfers = new Map();
       this.relayChain = [];
       this.allowRelay = true;
+      this.nativeSession = false;
+      this._nativeBytes = 0;
+      this._nativeFrames = 0;
+      this._nativeStatsTimer = null;
     }
 
     setIceServers(list) {
@@ -107,6 +111,23 @@
           break;
         case 'signal':
           this._handlePeerSignal(msg.payload);
+          break;
+        case 'native-frame':
+          if (msg.payload && this.nativeSession) {
+            this._nativeFrames += 1;
+            if (msg.payload.jpegBase64) this._nativeBytes += Math.round(msg.payload.jpegBase64.length * 0.75);
+            if (this.cb.onNativeFrame) this.cb.onNativeFrame(msg.payload);
+          }
+          break;
+        case 'native-meta':
+          if (msg.payload && msg.payload.monitors && this.cb.onNativeMonitors) {
+            this.cb.onNativeMonitors(msg.payload.monitors);
+          }
+          break;
+        case 'native-bulk':
+          if (msg.payload && this.cb.onControllerBulkMessage) {
+            this.cb.onControllerBulkMessage(msg.payload);
+          }
           break;
         case 'session-ended':
           this.endSession(false);
@@ -250,23 +271,38 @@
       this.isLoopbackSession = Boolean(info.isLoopback);
       this.relayChain = Array.isArray(info.relayChain) ? info.relayChain : [];
       this.allowRelay = info.allowRelay !== false;
+      this.nativeSession = info.clientType === 'native-win32';
       this.remoteStream = new MediaStream();
 
-      const pc = this._createPeerConnection();
-      pc.addTransceiver('video', { direction: 'recvonly' });
-      pc.addTransceiver('audio', { direction: 'recvonly' });
+      if (this.nativeSession) {
+        this._nativeBytes = 0;
+        this._nativeFrames = 0;
+        if (this._nativeStatsTimer) clearInterval(this._nativeStatsTimer);
+        this._nativeStatsTimer = setInterval(() => {
+          if (!this.cb.onStats) return;
+          const mbps = ((this._nativeBytes * 8) / 1000000).toFixed(1);
+          this.cb.onStats({ connMode: '原生直通', rttMs: '--', fps: this._nativeFrames, mbps });
+          this._nativeBytes = 0;
+          this._nativeFrames = 0;
+        }, 1000);
+        this.sendEvent({ type: 'native-hello', quality: this._quality, fps: this._fps });
+      } else {
+        const pc = this._createPeerConnection();
+        pc.addTransceiver('video', { direction: 'recvonly' });
+        pc.addTransceiver('audio', { direction: 'recvonly' });
 
-      this._bindDataChannel(pc.createDataChannel('mouse-fast', { ordered: false, maxRetransmits: 0 }), 'mouseFast');
-      this._bindDataChannel(pc.createDataChannel('events', { ordered: true }), 'events');
-      this._bindDataChannel(pc.createDataChannel('bulk', { ordered: true }), 'bulk');
+        this._bindDataChannel(pc.createDataChannel('mouse-fast', { ordered: false, maxRetransmits: 0 }), 'mouseFast');
+        this._bindDataChannel(pc.createDataChannel('events', { ordered: true }), 'events');
+        this._bindDataChannel(pc.createDataChannel('bulk', { ordered: true }), 'bulk');
 
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      this.sendSignal({
-        type: 'signal',
-        sessionId: this.sessionId,
-        payload: { type: 'offer', sdp: pc.localDescription }
-      });
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        this.sendSignal({
+          type: 'signal',
+          sessionId: this.sessionId,
+          payload: { type: 'offer', sdp: pc.localDescription }
+        });
+      }
 
       if (this.cb.onSessionStarted) {
         this.cb.onSessionStarted({
@@ -275,6 +311,7 @@
           targetId: info.targetId || '',
           hostname: info.hostname || info.targetId,
           monitors: info.monitors || [],
+          clientType: info.clientType || 'web',
           mode: info.mode || 'desktop',
           isRelayHandoff: Boolean(info.isRelayHandoff),
           relayChain: this.relayChain,
@@ -379,6 +416,10 @@
     }
 
     sendMouseFast(msg) {
+      if (this.nativeSession && this.sessionId) {
+        this.sendSignal({ type: 'native-input', sessionId: this.sessionId, payload: msg });
+        return;
+      }
       const dc = this.channels.mouseFast;
       if (dc && dc.readyState === 'open' && dc.bufferedAmount < 4096) {
         dc.send(JSON.stringify(msg));
@@ -386,6 +427,10 @@
     }
 
     sendEvent(msg) {
+      if (this.nativeSession && this.sessionId) {
+        this.sendSignal({ type: 'native-input', sessionId: this.sessionId, payload: msg });
+        return;
+      }
       const dc = this.channels.events;
       if (dc && dc.readyState === 'open') {
         dc.send(JSON.stringify(msg));
@@ -393,6 +438,10 @@
     }
 
     async sendBulk(msg) {
+      if (this.nativeSession && this.sessionId) {
+        this.sendSignal({ type: 'native-bulk', sessionId: this.sessionId, payload: msg });
+        return;
+      }
       const dc = this.channels.bulk;
       if (!dc || dc.readyState !== 'open') return;
       if (dc.bufferedAmount > 512 * 1024) {
@@ -567,6 +616,11 @@
         clearInterval(this.statsTimer);
         this.statsTimer = null;
       }
+      if (this._nativeStatsTimer) {
+        clearInterval(this._nativeStatsTimer);
+        this._nativeStatsTimer = null;
+      }
+      this.nativeSession = false;
       for (const key of Object.keys(this.channels)) {
         try { if (this.channels[key]) this.channels[key].close(); } catch {}
         this.channels[key] = null;

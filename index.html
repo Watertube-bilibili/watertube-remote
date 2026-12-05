@@ -252,6 +252,73 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
           <div id="wol-saved-list" class="peer-list"></div>
         </article>
       </div>
+
+      <!-- Ultra File Cross-Network Remote Transfer (ultra-file-v1 protocol) -->
+      <article class="surface-card uf-card" id="ultra-file-card">
+        <div class="sheet-head">
+          <div>
+            <h2 class="sheet-title">Ultra File 远程大文件直传</h2>
+            <p class="sheet-desc">完全兼容 <a class="inline-link" href="https://watertube-bilibili.github.io/ultra-file/" target="_blank" rel="noopener noreferrer">Ultra File（超级文件）</a> 12 位配对码协议，WebRTC P2P 直传并做端到端 SHA-256 校验（最高 8 GiB）。</p>
+          </div>
+          <div class="segmented-control" id="uf-mode-switch">
+            <button type="button" class="seg-btn is-selected" data-uf-mode="receive">接收文件</button>
+            <button type="button" class="seg-btn" data-uf-mode="send">发送文件</button>
+          </div>
+        </div>
+
+        <div id="uf-receive-pane" class="uf-pane">
+          <div class="cred-row">
+            <span class="cred-label">本机 12 位接收配对码</span>
+            <div class="cred-value-wrap">
+              <code class="pass-code mono-num" id="uf-code-display">— — —</code>
+              <button type="button" class="primary-sapphire-btn lg-spring" id="uf-listen-btn">生成接收码</button>
+              <button type="button" class="glass-mini-btn is-hidden" id="uf-copy-code-btn">复制配对码</button>
+              <button type="button" class="glass-mini-btn is-hidden" id="uf-copy-link-btn">复制直传链接</button>
+            </div>
+          </div>
+          <div class="cred-row is-hidden" id="uf-incoming-row">
+            <div>
+              <div class="switch-title" id="uf-incoming-name">--</div>
+              <div class="switch-sub mono-num" id="uf-incoming-size">--</div>
+            </div>
+            <div class="cred-value-wrap">
+              <button type="button" class="primary-sapphire-btn lg-spring" id="uf-accept-btn">确认接收</button>
+              <button type="button" class="glass-btn lg-spring" id="uf-reject-btn">拒收</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="uf-send-pane" class="uf-pane is-hidden">
+          <div class="input-row">
+            <div class="field-group">
+              <label for="uf-peer-input">接收方 12 位配对码</label>
+              <input id="uf-peer-input" type="text" class="glass-input mono-num" placeholder="例如 abcd efgh ijkl" maxlength="18" autocomplete="off" />
+            </div>
+            <div class="field-group">
+              <label for="uf-file-input">选择或拖入任意文件</label>
+              <div class="cred-value-wrap">
+                <label class="glass-btn lg-spring file-pick-btn">
+                  <input type="file" id="uf-file-input" hidden />
+                  <span id="uf-picked-name">选择待发送文件…</span>
+                </label>
+                <button type="button" class="primary-sapphire-btn lg-spring" id="uf-send-btn">发起直传</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="cred-row is-hidden" id="uf-progress-row">
+          <span class="cred-label mono-num" id="uf-meter">0 B / 0 B</span>
+          <div class="update-progress-wrap">
+            <div class="update-progress-track">
+              <div class="update-progress-fill" id="uf-progress-fill" style="width: 0%"></div>
+            </div>
+            <span class="mono-num update-pct" id="uf-progress-pct">0%</span>
+            <button type="button" class="glass-mini-btn" id="uf-cancel-btn">中止</button>
+          </div>
+        </div>
+        <p class="hint-line" id="uf-status-line">提示：双方无需在同一局域网，支持浏览器 ↔ 浏览器 ↔ Ultra File 桌面版跨端直传。</p>
+      </article>
     </section>
 
     <!-- TAB 3: Custom Signaling Server & STUN/TURN -->
@@ -443,6 +510,7 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
     <div class="stage-canvas-wrap" id="stage-canvas-wrap">
       <div class="stream-transform" id="stream-transform">
         <video id="remote-video" autoplay playsinline muted></video>
+        <canvas id="remote-native-canvas" class="is-hidden" width="1280" height="720"></canvas>
         <canvas id="demo-desktop-canvas" class="is-hidden" width="1280" height="720"></canvas>
         <canvas id="annotation-canvas"></canvas>
       </div>
@@ -640,6 +708,7 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
             <span>选择文件发送至远端</span>
           </label>
           <button type="button" class="glass-mini-btn" id="remote-ls-refresh">刷新远端目录</button>
+          <button type="button" class="glass-mini-btn" id="drawer-ultrafile-btn" title="切换到 Ultra File 12位码跨端大文件直传">Ultra File 直传</button>
         </div>
         <div id="transfer-progress-list" class="transfer-list"></div>
         <div class="remote-path-bar">
@@ -690,6 +759,7 @@ FINISH: verified in live headless browser across Light/Dark/HUD/Mobile + DESIGN.
   <div class="lg-capsule toast-pill is-hidden" id="toast-pill" role="status" aria-live="polite"></div>
 
   <script src="./js/liquid-glass.js"></script>
+  <script src="./js/ultra-file.js"></script>
   <script src="./js/webrtc.js"></script>
   <script src="./js/hud.js"></script>
   <script src="./js/app.js"></script>
