@@ -278,10 +278,12 @@ namespace WaterTubeSetup
             try { NativeMethods.SetProcessDPIAware(); } catch { }
 
             bool silent = false;
+            bool createShortcuts = false;
             string customDir = null;
             foreach (var a in args)
             {
                 if (a == "--silent") silent = true;
+                else if (a == "--shortcuts") createShortcuts = true;
                 else if (a.StartsWith("--dir=", StringComparison.OrdinalIgnoreCase))
                 {
                     customDir = a.Substring(6).Trim('"');
@@ -290,7 +292,7 @@ namespace WaterTubeSetup
 
             if (silent)
             {
-                PerformInstall(customDir ?? GetSmartDefaultInstallDir(), false, false);
+                PerformInstall(customDir ?? GetSmartDefaultInstallDir(), createShortcuts, createShortcuts);
                 return;
             }
 
@@ -367,7 +369,7 @@ namespace WaterTubeSetup
                     if (reg != null)
                     {
                         reg.SetValue("DisplayName", "WaterTube Remote");
-                        reg.SetValue("DisplayVersion", "1.0.0");
+                        reg.SetValue("DisplayVersion", "1.1.0");
                         reg.SetValue("Publisher", "WaterTube");
                         reg.SetValue("InstallLocation", installDir);
                         reg.SetValue("DisplayIcon", iconPath);
