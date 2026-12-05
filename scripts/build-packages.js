@@ -49,7 +49,7 @@ function zipFolder(srcDir, outZip) {
   execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'inherit' });
 }
 
-// 2. Compile WaterTubeLauncher.exe -> _stage_win/WaterTubeLauncher.exe
+// 2. Compile WaterTubeLauncher.cs -> _stage_win/WaterTubeRemote.exe
 const icoPath = path.join(root, 'assets', 'icon.ico');
 execFileSync(
   csc,
@@ -59,8 +59,9 @@ execFileSync(
     '/target:winexe',
     `/win32icon:${icoPath}`,
     '/r:System.dll',
+    '/r:System.Drawing.dll',
     '/r:System.Windows.Forms.dll',
-    `/out:${path.join(stageWin, 'WaterTubeLauncher.exe')}`,
+    `/out:${path.join(stageWin, 'WaterTubeRemote.exe')}`,
     path.join(nativeDir, 'WaterTubeLauncher.cs')
   ],
   { stdio: 'inherit' }

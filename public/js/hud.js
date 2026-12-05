@@ -1,12 +1,16 @@
 (function (global) {
   'use strict';
 
-  function makeDraggable(anchorEl, handleEl, centeredByDefault) {
+  function makeDraggable(anchorEl, handleEl, centeredByDefault, getBounceTarget) {
     let dragging = false;
     let startX = 0;
     let startY = 0;
     let origLeft = 0;
     let origTop = 0;
+    let prevX = 0;
+    let prevY = 0;
+    let lastVx = 0;
+    let lastVy = 0;
 
     handleEl.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -22,6 +26,10 @@
       origTop = rect.top;
       startX = e.clientX;
       startY = e.clientY;
+      prevX = e.clientX;
+      prevY = e.clientY;
+      lastVx = 0;
+      lastVy = 0;
       handleEl.setPointerCapture(e.pointerId);
     });
 
@@ -29,14 +37,31 @@
       if (!dragging) return;
       const dx = e.clientX - startX;
       const dy = e.clientY - startY;
+      lastVx = e.clientX - prevX;
+      lastVy = e.clientY - prevY;
+      prevX = e.clientX;
+      prevY = e.clientY;
       const nextLeft = Math.max(8, Math.min(window.innerWidth - 140, origLeft + dx));
       const nextTop = Math.max(8, Math.min(window.innerHeight - 56, origTop + dy));
       anchorEl.style.left = nextLeft + 'px';
       anchorEl.style.top = nextTop + 'px';
+      const target = getBounceTarget ? getBounceTarget() : anchorEl;
+      if (window.WaterTubeLiquidGlass) {
+        window.WaterTubeLiquidGlass.dragInertia(target, lastVx, lastVy);
+      }
     });
 
-    handleEl.addEventListener('pointerup', () => { dragging = false; });
-    handleEl.addEventListener('pointercancel', () => { dragging = false; });
+    function endDrag() {
+      if (!dragging) return;
+      dragging = false;
+      const target = getBounceTarget ? getBounceTarget() : anchorEl;
+      if (window.WaterTubeLiquidGlass) {
+        window.WaterTubeLiquidGlass.dragReleaseBounce(target, lastVx, lastVy);
+      }
+    }
+
+    handleEl.addEventListener('pointerup', endDrag);
+    handleEl.addEventListener('pointercancel', endDrag);
   }
 
   function initHud(rtc, opts) {
@@ -53,8 +78,9 @@
     const ctx = canvasEl.getContext('2d');
     const zoomReadout = document.getElementById('zoom-readout');
 
-    makeDraggable(hudAnchor, hudDrag, true);
-    makeDraggable(virtualPad, padDrag, false);
+    const hudPill = document.getElementById('hud-pill');
+    makeDraggable(hudAnchor, hudDrag, true, () => hudPill);
+    makeDraggable(virtualPad, padDrag, false, () => virtualPad);
 
     const state = {
       inputMode: 'control', // 'control' | 'view' | 'annotate'
@@ -111,11 +137,19 @@
     }
 
     hudExpandBtn.addEventListener('click', () => {
+      const opening = hudPopover.classList.contains('is-hidden');
       hudPopover.classList.toggle('is-hidden');
+      if (opening && window.WaterTubeLiquidGlass) {
+        window.WaterTubeLiquidGlass.springPop(hudPopover);
+      }
     });
 
     document.getElementById('hud-gamepad-btn').addEventListener('click', () => {
+      const opening = virtualPad.classList.contains('is-hidden');
       virtualPad.classList.toggle('is-hidden');
+      if (opening && window.WaterTubeLiquidGlass) {
+        window.WaterTubeLiquidGlass.springPop(virtualPad);
+      }
     });
     document.getElementById('close-pad-btn').addEventListener('click', () => {
       virtualPad.classList.add('is-hidden');

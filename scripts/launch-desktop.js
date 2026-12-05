@@ -42,6 +42,7 @@ function findBrowser() {
   const profileDir = path.join(root, '.impeccable', 'app-profile');
   fs.mkdirSync(profileDir, { recursive: true });
 
+  const startAt = Date.now();
   const child = spawn(
     browser,
     [
@@ -55,6 +56,11 @@ function findBrowser() {
   );
 
   child.on('exit', async () => {
+    // If Edge handed off the window to an existing browser process quickly (< 5s), keep the local server alive!
+    if (Date.now() - startAt < 5000) {
+      console.log('[WaterTube Remote] App window opened in existing browser session; keeping local server alive (Ctrl+C to stop).');
+      return;
+    }
     await srv.stop();
     process.exit(0);
   });

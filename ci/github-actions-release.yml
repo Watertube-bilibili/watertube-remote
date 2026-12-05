@@ -31,8 +31,9 @@ jobs:
         run: npm test
       - name: Smoke Test Silent Windows Setup Installer
         run: |
-          Start-Process -FilePath ".\dist\WaterTube-Remote-Win64-Setup.exe" -ArgumentList "--silent" -Wait
-          $installed = Join-Path $env:LOCALAPPDATA "Programs\WaterTubeRemote\WaterTubeLauncher.exe"
+          $tmpDir = Join-Path $env:RUNNER_TEMP "wt-install-test"
+          Start-Process -FilePath ".\dist\WaterTube-Remote-Win64-Setup.exe" -ArgumentList "--silent", "--dir=$tmpDir" -Wait
+          $installed = Join-Path $tmpDir "WaterTubeRemote.exe"
           if (-not (Test-Path $installed)) { throw "Silent install verification failed" }
           Write-Output "Verified silent install: $installed"
       - uses: actions/upload-artifact@v4

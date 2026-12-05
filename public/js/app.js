@@ -24,32 +24,24 @@
     return clean.replace(/(\d{3})(?=\d)/g, '$1 ');
   }
 
-  // Toast helper
+  // Toast helper (elastic pop-in)
   let toastTimer = null;
   function showToast(msg) {
     const el = document.getElementById('toast-pill');
     el.textContent = msg;
     el.classList.remove('is-hidden');
+    if (window.WaterTubeLiquidGlass) window.WaterTubeLiquidGlass.springPop(el);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.add('is-hidden'), 2800);
   }
 
-  // Specular pointer tracking on .specular-track surfaces
-  document.querySelectorAll('.specular-track').forEach((card) => {
-    card.addEventListener('pointermove', (e) => {
-      const r = card.getBoundingClientRect();
-      card.style.setProperty('--mx', `${e.clientX - r.left}px`);
-      card.style.setProperty('--my', `${e.clientY - r.top}px`);
-    });
-  });
-
-  // Theme switch (Pearl Ice default vs Sapphire Twilight)
+  // Theme switch (Pearl Light default vs Midnight Twilight)
   const themeBtn = document.getElementById('theme-toggle-btn');
   const themeLabel = document.getElementById('theme-label');
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem(STORAGE_KEYS.theme, theme);
-    themeLabel.textContent = theme === 'twilight' ? '星云' : '冰川';
+    themeLabel.textContent = theme === 'twilight' ? '暗夜' : '明亮';
   }
   applyTheme(localStorage.getItem(STORAGE_KEYS.theme) || 'pearl');
   themeBtn.addEventListener('click', () => {
@@ -57,13 +49,28 @@
     applyTheme(cur === 'twilight' ? 'pearl' : 'twilight');
   });
 
-  // Navigation Tabs
+  // Navigation Tabs with Elastic Liquid Droplet Lens ("duang duang" spring physics)
+  const navSlider = document.getElementById('nav-slider');
+  function updateNavSlider(immediate) {
+    const activeTab = document.querySelector('.nav-tab.is-active');
+    if (!navSlider || !activeTab) return;
+    if (window.WaterTubeLiquidGlass) {
+      window.WaterTubeLiquidGlass.dropletSlider(navSlider, activeTab, Boolean(immediate));
+    } else {
+      navSlider.style.width = `${activeTab.offsetWidth}px`;
+      navSlider.style.transform = `translateX(${activeTab.offsetLeft}px)`;
+    }
+  }
+  requestAnimationFrame(() => updateNavSlider(true));
+  window.addEventListener('resize', () => updateNavSlider(true));
+
   document.querySelectorAll('.nav-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
       document.querySelectorAll('.nav-tab').forEach((t) => t.classList.remove('is-active'));
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('is-active'));
       tab.classList.add('is-active');
       document.getElementById(`panel-${tab.dataset.tab}`)?.classList.add('is-active');
+      updateNavSlider(false);
     });
   });
 
@@ -174,9 +181,12 @@
       vid.play().catch(() => {});
     },
     onSessionEnded(prevRole) {
-      if (prevRole === 'controller') {
+      if (prevRole === 'controller' || isDemoSession) {
+        isDemoSession = false;
         document.getElementById('remote-stage').classList.add('is-hidden');
         document.getElementById('remote-video').srcObject = null;
+        document.getElementById('remote-video').classList.remove('is-hidden');
+        document.getElementById('demo-desktop-canvas').classList.add('is-hidden');
         document.getElementById('side-drawer').classList.add('is-hidden');
         document.getElementById('virtual-pad').classList.add('is-hidden');
       }
@@ -363,6 +373,104 @@
     const passcode = document.getElementById('target-pass-input').value.trim();
     if (!targetId || !passcode) return;
     rtc.sendSignal({ type: 'connect-request', targetId, passcode, mode: connMode });
+  });
+
+  let isDemoSession = false;
+  function renderDemoDesktopCanvas() {
+    const c = document.getElementById('demo-desktop-canvas');
+    const ctx = c.getContext('2d');
+    const w = c.width;
+    const h = c.height;
+
+    // Rich macOS/Apple spatial mesh desktop wallpaper behind the floating Liquid Glass HUD
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, '#0c1b3a');
+    bg.addColorStop(0.45, '#19458f');
+    bg.addColorStop(1, '#0d2248');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const orb1 = ctx.createRadialGradient(w * 0.28, h * 0.22, 10, w * 0.28, h * 0.22, 340);
+    orb1.addColorStop(0, 'rgba(56, 189, 248, 0.72)');
+    orb1.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = orb1;
+    ctx.fillRect(0, 0, w, h);
+
+    const orb2 = ctx.createRadialGradient(w * 0.72, h * 0.35, 10, w * 0.72, h * 0.35, 360);
+    orb2.addColorStop(0, 'rgba(129, 140, 248, 0.65)');
+    orb2.addColorStop(1, 'rgba(129, 140, 248, 0)');
+    ctx.fillStyle = orb2;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle geometric grid lines passing behind the HUD rim to showcase optical lensing
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+    ctx.lineWidth = 1;
+    for (let x = 80; x < w; x += 80) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let y = 72; y < h; y += 72) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    // Crisp simulated remote IDE / terminal window positioned behind HUD area
+    ctx.fillStyle = 'rgba(12, 18, 34, 0.90)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(160, 72, 960, 520);
+    ctx.strokeRect(160, 72, 960, 520);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fillRect(160, 72, 960, 42);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '600 15px sans-serif';
+    ctx.fillText('DESKTOP-MAIN — 远程桌面实时画面 (2560 × 1440 · 硬件零拷贝)', 190, 99);
+
+    ctx.font = '15px monospace';
+    ctx.fillStyle = '#60a5fa';
+    ctx.fillText('PS C:\\Users\\WaterTube> watertube-remote --status', 196, 160);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText('Route: P2P Direct (srflx <-> srflx) · RTT 4 ms · 144 FPS · 28.4 Mbps', 196, 194);
+    ctx.fillText('Optical HUD: Selective Liquid Glass + Hooke Spring Physics Active', 196, 226);
+    ctx.fillStyle = '#93c5fd';
+    ctx.fillText('Quality Tier: [Unlimited / 原画] — Hardware Zero-Copy Pipeline Ready', 196, 258);
+
+    // Colorful dock cards along bottom
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(320, 646, 640, 50);
+    ctx.strokeRect(320, 646, 640, 50);
+  }
+
+  document.getElementById('demo-hud-btn')?.addEventListener('click', () => {
+    isDemoSession = true;
+    renderDemoDesktopCanvas();
+    document.getElementById('remote-video').classList.add('is-hidden');
+    document.getElementById('demo-desktop-canvas').classList.remove('is-hidden');
+    document.getElementById('remote-stage').classList.remove('is-hidden');
+    const pop = document.getElementById('hud-popover');
+    pop.classList.remove('is-hidden');
+    if (window.WaterTubeLiquidGlass) window.WaterTubeLiquidGlass.springPop(pop);
+    hud.setMonitors([
+      { index: 0, width: 2560, height: 1440 },
+      { index: 1, width: 1920, height: 1080 }
+    ]);
+    hud.updateStats({ connMode: 'P2P 直连', rttMs: 4, fps: 144, mbps: '28.4' });
+    showToast('已进入悬浮球效果预览（点击“断开”返回主界面）');
+  });
+
+  document.getElementById('hud-disconnect-btn').addEventListener('click', () => {
+    if (isDemoSession) {
+      isDemoSession = false;
+      document.getElementById('remote-stage').classList.add('is-hidden');
+      document.getElementById('remote-video').classList.remove('is-hidden');
+      document.getElementById('demo-desktop-canvas').classList.add('is-hidden');
+      document.getElementById('hud-popover').classList.add('is-hidden');
+    }
   });
 
   document.getElementById('loopback-test-btn').addEventListener('click', async () => {
