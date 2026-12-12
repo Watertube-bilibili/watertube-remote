@@ -26,7 +26,7 @@ namespace WaterTubeDesktop
             public RemoteViewerForm Viewer;
             public List<Packet> Monitors, Chain;
             public DateTime Deadline = DateTime.UtcNow.AddSeconds(35);
-            public volatile bool Closed;
+            public volatile bool Closed, Paused;
             public int FramesPending;
         }
 
@@ -252,6 +252,7 @@ namespace WaterTubeDesktop
                 case "pong":
                     lastPong = DateTime.UtcNow;
                     serverResult.Text = "信令往返延迟  " + Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - (long)JsonHelper.Dbl(msg,"ts",0)) + " ms";
+                    if(consoleLog!=null) consoleLog(serverResult.Text);
                     break;
                 case "peers-list":
                     online.Clear();
@@ -507,12 +508,17 @@ namespace WaterTubeDesktop
                 if (kind=="pong" && !s.Host)
                     LastRttMs=(int)Math.Max(0,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-(long)JsonHelper.Dbl(payload,"ts",0));
             }
+            else if (s.Host && s.Paused)
+            {
+                if (type=="native-bulk" && kind=="file-chunk")
+                    Send(s,"native-bulk",new Packet{{"type","file-error"},{"transferId",Field(payload,"transferId")},{"error","对方已暂停共享"}});
+            }
             else if (s.Host && type=="native-input") host.ExecuteInputCommand(payload);
             else if (!s.Host && type=="native-frame" && s.Viewer!=null)
                 s.Viewer.PushFrame(payload["jpegBytes"] as byte[]);
             else if (type=="native-bulk")
             {
-                if (s.Host && kind=="file-chunk")
+                if (s.Host && (kind=="file-chunk" || kind=="file-cancel"))
                 {
                     try
                     {
@@ -532,6 +538,20 @@ namespace WaterTubeDesktop
             }
         }
 
+        void ToggleSharingPause()
+        {
+            var s=active;
+            if (s==null || !s.Host || !s.Approved || s.Closed) return;
+            s.Paused=!s.Paused;
+            if (s.Paused)
+            {
+                host.ReleaseAllModifiers();
+                host.CancelTransfers();
+            }
+            RefreshState();
+            Notice(s.Paused?"已暂停画面、键鼠和文件接收，点击继续即可恢复":"已继续共享");
+        }
+
         void ConsumeOneTimePin()
         {
             if (skipNext) { skipNext=false; NewPin(); }
@@ -544,21 +564,37 @@ namespace WaterTubeDesktop
             s.Approved=true;
             host.QualityPreset=s.UsingRelay?"540p":"native";
             host.TargetFps=s.UsingRelay?20:60;
-            if (!Send(s,"approved",new Packet{{"control",cfg.AllowControl},{"files",cfg.AllowFiles}})) { End("确认失败，已断开",true); return; }
+            if (!Send(s,"approved",new Packet{{"control",cfg.AllowControl},{"files",cfg.AllowFiles},{"monitors",NativeHostEngine.GetMonitorsList()}})) { End("确认失败，已断开",true); return; }
             ConsumeOneTimePin();
             RefreshState();
             new Thread(()=>
             {
                 int consecutiveErrors=0;
+                byte[] placeholder=null;
+                DateTime nextBlank=DateTime.MinValue;
                 while (!s.Closed && s.Peer.IsOpen)
                 {
                     if (!s.Peer.CanSendFrame) { Thread.Sleep(8); continue; }
                     var watch=System.Diagnostics.Stopwatch.StartNew();
                     try
                     {
-                        int w,h;
-                        byte[] frame=host.CaptureScreenJpegBytes(out w,out h);
+                        int w=960,h=540;
+                        bool paused=s.Paused;
+                        byte[] frame;
+                        if (paused)
+                        {
+                            if (DateTime.UtcNow<nextBlank) { Thread.Sleep(35);continue; }
+                            if (placeholder==null) placeholder=NativeHostEngine.PausedFrame();
+                            frame=placeholder;
+                            nextBlank=DateTime.UtcNow.AddSeconds(1);
+                        }
+                        else
+                        {
+                            nextBlank=DateTime.MinValue;
+                            frame=host.CaptureScreenJpegBytes(out w,out h);
+                        }
                         if (s.Closed) break;
+                        if (paused!=s.Paused) continue;
                         if (frame.Length>SessionWire.MaxFrame-160)
                         {
                             Post(()=>{ if (s==active) End("单帧超过 8 MiB，连接已结束，请改用较低画质",true); });
@@ -631,7 +667,7 @@ namespace WaterTubeDesktop
                         } while (file.Position < file.Length);
                     }
                 }
-                catch (Exception ex) { Post(()=>{if(active==s && s.OutgoingFile==tid){s.OutgoingFile=null;Notice("发送失败  "+ex.Message);}}); }
+                catch (Exception ex) { Send(s,"native-bulk",new Packet{{"type","file-cancel"},{"transferId",tid}}); Post(()=>{if(active==s && s.OutgoingFile==tid){s.OutgoingFile=null;Notice("发送失败  "+ex.Message);}}); }
             });
         }
     }

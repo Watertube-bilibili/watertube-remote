@@ -2,23 +2,34 @@ package com.watertube.remote;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Process;
+import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.Toast;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Collections;
 
 public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://appassets.androidplatform.net/";
+    private static final int PICK_DOCUMENT = 41;
     private WebView webView;
+    private ValueCallback<Uri[]> pendingFile;
 
     // Resolve only the six packaged resources. No JavaScript-to-Java bridge,
     // external navigation, file access or platform permission prompts.
@@ -73,14 +84,79 @@ public final class MainActivity extends Activity {
         webView.setWebViewClient(new PackagedAssets());
         webView.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
+
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> result,
+                                                        FileChooserParams params) {
+                if (pendingFile != null || view != webView || !controllerLoaded() ||
+                        params.getMode() != FileChooserParams.MODE_OPEN || params.isCaptureEnabled()) return false;
+                pendingFile = result;
+                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivityForResult(picker, PICK_DOCUMENT);
+                } catch (ActivityNotFoundException | SecurityException unavailable) {
+                    finishPicker(null);
+                    Toast.makeText(MainActivity.this, "无法打开系统文件选择器。", Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            }
         });
-        webView.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
-        setContentView(webView);
+        if (Build.VERSION.SDK_INT >= 35) {
+            // Edge-to-edge is enforced on Android 15+. Resize the WebView itself
+            // for the keyboard, then zero the handled insets so the web viewport
+            // doesn't subtract them again. Keep dispatching when the IME closes.
+            FrameLayout root = new FrameLayout(this);
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                int types = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                    | WindowInsets.Type.ime();
+                android.graphics.Insets safe = insets.getInsets(types);
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return new WindowInsets.Builder(insets).setInsets(types, android.graphics.Insets.NONE).build();
+            });
+            root.addView(webView, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+            setContentView(root);
+        } else {
+            // On earlier versions the non-edge-to-edge window handles adjustResize.
+            setContentView(webView);
+        }
         webView.loadUrl(ORIGIN + "index.html");
+    }
+
+    private boolean controllerLoaded() {
+        String url = webView == null ? null : webView.getUrl();
+        return url != null && (ORIGIN + "index.html").equals(url.split("#", 2)[0]);
+    }
+
+    private void finishPicker(Uri selected) {
+        ValueCallback<Uri[]> callback = pendingFile;
+        pendingFile = null;
+        if (callback != null) callback.onReceiveValue(selected == null ? null : new Uri[] { selected });
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != PICK_DOCUMENT) {
+            super.onActivityResult(requestCode, resultCode, data);
+            return;
+        }
+        if (pendingFile == null) return;
+        if (resultCode != RESULT_OK || data == null || !controllerLoaded()) {
+            finishPicker(null);
+            return;
+        }
+        // Only pass a single document with an explicit temporary URI grant.
+        // WebView still cannot navigate to content:// or file:// URLs.
+        Uri uri = data.getData();
+        if (uri != null && "content".equals(uri.getScheme()) && uri.getAuthority() != null &&
+                !uri.getAuthority().equals(getPackageName()) &&
+                (data.getClipData() == null || data.getClipData().getItemCount() <= 1) &&
+                checkUriPermission(uri, Process.myPid(), Process.myUid(),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
+            finishPicker(uri);
+        } else {
+            finishPicker(null);
+            Toast.makeText(this, "请选择一个可读取的文件。", Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override protected void onPause() {
@@ -94,6 +170,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        finishPicker(null);
         if (webView != null) {
             webView.stopLoading();
             if (webView.getParent() instanceof android.view.ViewGroup) {

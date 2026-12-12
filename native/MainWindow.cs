@@ -25,7 +25,7 @@ namespace WaterTubeDesktop
         Panel rail,header;
         Surface identity,remote,devices,access,options,netBox,wake;
         Label title,feedback,pass,deviceId,localStatus,peerTitle,empty,serverResult,version,approval,localName,policy;
-        ActionButton manual,share,connect,status,theme,accept,deny,copy,rotate,more,refresh,relay,pinMode,pinPreference;
+        ActionButton manual,pause,share,connect,status,theme,accept,deny,copy,rotate,more,refresh,relay,pinMode,pinPreference;
         Entry target,secret,ws,token,wolName,wolMac,baton,fingerprint;
         CheckBox control,files,handoff,preferRelay;
         ListBox list,saved;
@@ -71,6 +71,7 @@ namespace WaterTubeDesktop
             KeyDown+=(s,e)=>
             {
                 if (e.KeyCode==Keys.F11 || (fullscreen && e.KeyCode==Keys.Escape)) { ToggleFull(); e.Handled=true; }
+                if (e.Control && e.KeyCode==Keys.K) {OpenConsole();e.SuppressKeyPress=true;}
                 if (e.Control && e.KeyCode==Keys.L) {ChangePage(0); target.FocusField(); e.Handled=true;}
             };
             if (preview) return;
@@ -203,6 +204,7 @@ namespace WaterTubeDesktop
                 page[i]=new Panel {Visible=false};
                 Controls.Add(page[i]);
             }
+            Place(ButtonFor(rail,"命令行","\uE756",OpenConsole,"nav","打开水管命令行  Ctrl + K"),14,331,160,44);
             theme=ButtonFor(rail,"深色模式","\uE708",()=>{cfg.Theme=Ink.Night?"pearl":"twilight";Save();ApplyTheme();},"nav");
             version=Caption(rail,"v"+AppVersion+"   ·   Windows x64",12,false,true,"Segoe UI");
             header=new Panel();Controls.Add(header);
@@ -221,6 +223,7 @@ namespace WaterTubeDesktop
             pinMode=ButtonFor(identity,"密码选项  ▾","",()=>PasswordMenu(pinMode),"","切换临时密码设置");
             rotate=ButtonFor(identity,"","\uE72C",NewPin,"","更换临时密码");
             share=ButtonFor(identity,"开启共享","\uE8FA",UpdateSharing,"subtle");
+            pause=ButtonFor(identity,"暂停","\uE769",ToggleSharingPause,"subtle","暂停或继续当前共享");
             localStatus=Caption(identity,"",13,false,true);
             remote=Sheet(page[0],"连接远程设备");
             Place(Caption(remote,"对方设备码",14,false,true),28,77,184,24);
@@ -289,6 +292,8 @@ namespace WaterTubeDesktop
             Place(Caption(options,"WaterTube Remote     "+AppVersion,16,true,false,"Segoe UI"),28,220,284,34);
             Place(ButtonFor(options,"检查更新","",CheckUpdate,"subtle"),28,268,120,42);
             Place(ButtonFor(options,"版本发布页","\uE8A7",()=>Process.Start("https://github.com/Watertube-bilibili/watertube-remote/releases")) ,157,268,140,42);
+            Place(ButtonFor(options,"本机 CMD","",()=>LocalTerminal(false),"subtle"),28,393,118,42);
+            Place(ButtonFor(options,"本机 PowerShell","",()=>LocalTerminal(true),"subtle"),154,393,143,42);
             Place(ButtonFor(options,"预览远控窗口","\uE7F4",()=>new RemoteViewerForm(this,"demo","离线预览",NativeHostEngine.GetMonitorsList(),null,true).Show(),"subtle"),28,334,180,42);
         }
 
@@ -438,7 +443,10 @@ namespace WaterTubeDesktop
             bool incoming=active!=null && active.Host;
             bool approving=incoming&&active.Asked&&!active.Approved;
             bool hosting=incoming&&active.Approved;
-            pass.Text=hosting?"共享中":OptionalPin?(skipNext?"下次免密码":"已关闭"):!sharing?"••••••":pin;
+            pause.Visible=hosting;
+            pause.Text=hosting&&active.Paused?"继续":"暂停";
+            pause.Glyph=hosting&&active.Paused?"\uE768":"\uE769";
+            pass.Text=hosting?(active.Paused?"已暂停":"共享中"):OptionalPin?(skipNext?"下次免密码":"已关闭"):!sharing?"••••••":pin;
             pinPreference.Text="临时密码    "+(skipNext?"下次免密码":cfg.PinOff?"已关闭":"已开启")+"    ▾";
             pinMode.Text=OptionalPin?"启用密码":"密码选项  ▾";
             manual.Enabled=!Busy;
@@ -461,7 +469,7 @@ namespace WaterTubeDesktop
             policy.Text=Busy?(approving?"请确认下方的连接请求":active!=null&&active.Approved?active.Route+"  ·  已连接":"正在建立加密连接…"):"对方已关闭密码时，密码框留空即可";
             peerTitle.Visible=refresh.Visible=!approving;more.Visible=!approving&&tab==0;
             accept.Visible=deny.Visible=approval.Visible=approving;
-            RefreshDevices();
+            RefreshDevices();Reflow();
         }
 
         void Reflow()
@@ -485,7 +493,9 @@ namespace WaterTubeDesktop
             Place(localName,29,53,col-138,27);
             Place(deviceId,25,123,col-79,48);Place(copy,col-64,127,40,40);
             Place(pass,27,217,col-181,41);Place(rotate,col-166,216,40,40);Place(pinMode,col-126,216,104,40);
-            Place(share,28,boxHeight-103,col-56,46);
+            bool hosting=active!=null && active.Host && active.Approved;
+            Place(share,28,boxHeight-103,col-56-(hosting?114:0),46);
+            Place(pause,col-132,boxHeight-103,104,46);
             Place(localStatus,28,boxHeight-51,col-50,35);
             Place(target,28,106,col2-56,48); Place(secret,28,201,col2-56,48);
             Place(connect,28,boxHeight-103,col2-56,46);

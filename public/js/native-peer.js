@@ -31,6 +31,17 @@
     throw new Error('Expected binary data');
   }
 
+  function approvedMonitors(list) {
+    if (!Array.isArray(list)) return [];
+    const monitors = [];
+    for (const item of list.slice(0, 16)) {
+      // Never shift an index onto a different monitor by skipping a bad entry.
+      if (!item || ![item.width, item.height].every(n => Number.isInteger(n) && n > 0 && n <= 65535)) break;
+      monitors.push({ width: item.width, height: item.height, primary: item.primary === true });
+    }
+    return monitors;
+  }
+
   class WaterTubeNativePeer {
     constructor(options) {
       const { sessionId, pin, iceServers, viewOnly, connectTimeoutMs, ...callbacks } = options;
@@ -42,6 +53,7 @@
       this.viewOnly = !!viewOnly;
       this.approved = false;
       this.canControl = false;
+      this.allowFiles = false;
       this.monitor = 0;
       this.closed = false;
       this.pendingIce = [];
@@ -184,20 +196,31 @@
     handleMeta(bytes) {
       if (this.closed || !this.paired || bytes.length > 262144) return;
       const packet = JSON.parse(this.decoder.decode(bytes));
-      if (packet.sessionId !== this.sessionId || packet.type !== 'native-meta') return;
+      if (packet.sessionId !== this.sessionId) return;
       const msg = packet.payload;
+      if (packet.type === 'native-bulk' && this.upload && this.approved && this.allowFiles) {
+        const op = this.upload;
+        if (op.reply || op.error || msg?.transferId !== op.transferId) return;
+        if (msg.type !== 'file-error' && !(msg.type === 'file-saved' && op.sent)) return;
+        op.reply = msg;
+        op.finish();
+        this.cb.onFileReply?.(msg);
+        return;
+      }
+      if (packet.type !== 'native-meta') return;
       if (msg?.type === 'denied') return this.fail('对方拒绝了请求，或连接密码错误。');
       if (!this.approved && msg?.type === 'approved') {
         clearTimeout(this.timeout);
         this.approved = true;
         this.canControl = msg.control === true;
+        this.allowFiles = msg.files === true;
         if (!this.canControl) this.viewOnly = true;
         this.heartbeat = setInterval(() => {
           this.send('native-meta', { type: 'ping', ts: Date.now() });
           this.updateRoute();
         }, 3000);
         this.cb.onStatus?.('approved');
-        this.cb.onApproved?.({ control: this.canControl });
+        this.cb.onApproved?.({ control: this.canControl, files: this.allowFiles, monitors: approvedMonitors(msg.monitors) });
       } else if (this.approved && msg?.type === 'pong') this.cb.onMeta?.(msg);
     }
 
@@ -238,6 +261,9 @@
       if (type === 'native-input') {
         if (!this.approved || ((!this.canControl || this.viewOnly) &&
             !['monitor', 'stream-config'].includes(payload.type))) return false;
+      } else if (type === 'native-bulk') {
+        if (!this.canSendFiles || !this.upload || payload.transferId !== this.upload.transferId ||
+            !['file-chunk', 'file-cancel'].includes(payload.type)) return false;
       } else if (type !== 'native-meta') return false;
       try {
         const message = JSON.stringify({ type, sessionId: this.sessionId, payload });
@@ -257,15 +283,81 @@
     }
 
     setViewOnly(on) {
-      if (on && !this.viewOnly) this.sendInput({ type: 'releaseAll' });
+      if (on && !this.viewOnly) {
+        this.cancelFile();
+        this.sendInput({ type: 'releaseAll' });
+      }
       this.viewOnly = !!on || (this.approved && !this.canControl);
     }
 
     sendInput(input) {
       if (this.closed || !this.approved || !this.canControl || this.viewOnly || !input) return false;
-      if (!['move', 'mouse', 'wheel', 'key', 'releaseAll'].includes(input.type)) return false;
+      if (!['move', 'mouse', 'wheel', 'key', 'releaseAll', 'text'].includes(input.type)) return false;
+      if (input.type === 'text' && (typeof input.text !== 'string' || !input.text.length ||
+          input.text.length > 500 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]/u.test(input.text))) return false;
       if (input.type === 'move' && this.control.bufferedAmount > 65536) return false;
       return this.send('native-input', { ...input, monitor: this.monitor });
+    }
+
+    get canSendFiles() {
+      return !this.closed && this.approved && this.allowFiles && this.canControl && !this.viewOnly;
+    }
+
+    cancelFile(reason = '已取消文件传输。') {
+      const op = this.upload;
+      if (!op || op.error || op.reply) return;
+      op.error = new Error(reason);
+      if (op.started && !this.closed) this.send('native-bulk', { type: 'file-cancel', transferId: op.transferId });
+      op.finish();
+    }
+
+    async sendFile(file, onProgress) {
+      if (!this.canSendFiles) throw new Error('当前会话不允许发送文件。');
+      if (this.upload) throw new Error('正在发送上一个文件。');
+      if (!Number.isSafeInteger(file?.size) || file.size < 0 || file.size > 1024 ** 3)
+        throw new Error('单个文件不能超过 1 GB。');
+      const fileName = file.name;
+      if (typeof fileName !== 'string' || !fileName.trim() || fileName.length > 220 ||
+          /[<>:"/\\|?*\x00-\x1f]|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(fileName))
+        throw new Error('文件名无效，请重命名后再发送。');
+      const transferId = Array.from(root.crypto.getRandomValues(new Uint8Array(16)),
+        n => n.toString(16).padStart(2, '0')).join('');
+      const op = this.upload = { transferId };
+      const finished = new Promise(resolve => { op.finish = resolve; });
+      let timeout;
+      try {
+        // Leave room for live controls on the ordered stream. Never load the
+        // entire file, and stop reading on a negative response or permission change.
+        let offset = 0;
+        do {
+          const started = Date.now();
+          while (!op.reply && !op.error && this.control.bufferedAmount > 256 * 1024) {
+            if (Date.now() - started > 30000) throw new Error('发送超时，请检查网络。');
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          if (op.reply || op.error) break;
+          const end = Math.min(file.size, offset + 32768);
+          const bytes = await bytesOf(file.slice(offset, end));
+          if (op.reply || op.error) break;
+          if (bytes.length !== end - offset) throw new Error('无法完整读取文件。');
+          op.started = true;
+          op.sent = end === file.size;
+          if (!this.send('native-bulk', { type: 'file-chunk', transferId, fileName, offset,
+            dataBase64: root.btoa(String.fromCharCode(...bytes)), done: op.sent }))
+            throw new Error('无法发送文件，连接或权限已改变。');
+          offset = end;
+          onProgress?.(offset, file.size);
+        } while (!op.sent);
+        timeout = setTimeout(() => this.cancelFile('等待对方保存文件超时。'), 60000);
+        await finished;
+        if (op.error) throw op.error;
+        if (op.reply.type !== 'file-saved') throw new Error('对方未能保存文件，请检查文件名或是否已存在同名文件。');
+        return op.reply;
+      } finally {
+        clearTimeout(timeout);
+        if (!op.sent) this.cancelFile();
+        this.upload = null;
+      }
     }
 
     fail(message) {
@@ -277,10 +369,11 @@
     close(state = 'closed', message) {
       if (this.closed) return;
       this.closed = true;
+      this.cancelFile('连接已断开，文件传输已停止。');
       clearTimeout(this.timeout);
       clearTimeout(this.disconnectTimer);
       clearInterval(this.heartbeat);
-      this.approved = this.canControl = false;
+      this.approved = this.canControl = this.allowFiles = false;
       this.pin = '';
       this.iceServers = this.pendingIce = [];
       this.partial = null;
@@ -291,5 +384,273 @@
     }
   }
 
+  // Translate canvas pointer events into normalized rtc-v1 input. Zoom and pan
+  // are entirely local, including in view-only sessions.
+  const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const center = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const mouseButtons = ['left', 'middle', 'right'];
+
+  class WaterTubeTouch {
+    constructor({ canvas, stage, isViewOnly, onInput, onZoom }) {
+      this.canvas = canvas;
+      this.stage = stage;
+      this.isViewOnly = isViewOnly;
+      this.onInput = onInput;
+      this.onZoom = onZoom;
+      this.mode = 'touch';
+      this.touches = new Map();
+      this.reset();
+      canvas.addEventListener('contextmenu', e => e.preventDefault());
+      canvas.addEventListener('pointerdown', e => this.down(e));
+      canvas.addEventListener('pointermove', e => this.move(e));
+      canvas.addEventListener('pointerup', e => this.up(e));
+      canvas.addEventListener('pointercancel', () => this.release());
+      canvas.addEventListener('lostpointercapture', e => {
+        if (this.touches.has(e.pointerId) || this.mouse?.id === e.pointerId) this.release();
+      });
+      canvas.addEventListener('wheel', e => this.wheel(e), { passive: false });
+      canvas.addEventListener('blur', () => this.release());
+      root.addEventListener?.('blur', () => this.release());
+      root.addEventListener?.('pagehide', () => this.release());
+      root.document?.addEventListener('visibilitychange', () => { if (root.document.hidden) this.release(); });
+      if (root.ResizeObserver) {
+        this.observer = new root.ResizeObserver(() => this.transform());
+        this.observer.observe(stage);
+      }
+    }
+
+    release() {
+      const held = !!(this.mouse || this.gesture?.kind === 'drag');
+      const ids = Array.from(this.touches.keys());
+      if (this.mouse) ids.push(this.mouse.id);
+      this.touches.clear();
+      this.mouse = this.gesture = null;
+      for (const id of ids) {
+        if (this.canvas.hasPointerCapture?.(id)) this.canvas.releasePointerCapture(id);
+      }
+      if (held) this.input({ type: 'releaseAll' });
+    }
+
+    setMode(mode) {
+      if (!['trackpad', 'touch'].includes(mode) || mode === this.mode) return;
+      this.release();
+      this.mode = mode;
+    }
+
+    reset() {
+      this.release();
+      this.cursor = { x: 0.5, y: 0.5 };
+      this.scale = 1;
+      this.panX = this.panY = 0;
+      this.transform();
+      this.onZoom?.(1);
+    }
+
+    // The display is object-fit:contain inside an untransformed stage. Compute
+    // the image bounds without counting the black bars as remote desktop area.
+    bounds() {
+      const { left, top, width, height } = this.stage.getBoundingClientRect();
+      const fit = Math.min(width / this.canvas.width, height / this.canvas.height) * this.scale;
+      return { x: left + width / 2, y: top + height / 2, width, height,
+        w: this.canvas.width * fit, h: this.canvas.height * fit };
+    }
+
+    transform() {
+      const b = this.bounds();
+      const mx = Math.max(0, (b.w - b.width) / 2);
+      const my = Math.max(0, (b.h - b.height) / 2);
+      this.panX = clamp(this.panX, -mx, mx);
+      this.panY = clamp(this.panY, -my, my);
+      this.canvas.style.transform = this.scale === 1 ? '' :
+        'translate(' + this.panX + 'px,' + this.panY + 'px) scale(' + this.scale + ')';
+    }
+
+    zoomBy(factor, anchor = this.bounds(), target = anchor) {
+      if (!(factor > 0) || !Number.isFinite(factor)) return;
+      const b = this.bounds();
+      const next = clamp(this.scale * factor, 1, 5);
+      const ratio = next / this.scale;
+      this.panX = target.x - b.x - (anchor.x - b.x - this.panX) * ratio;
+      this.panY = target.y - b.y - (anchor.y - b.y - this.panY) * ratio;
+      this.scale = next;
+      this.transform();
+      if (ratio !== 1) this.onZoom?.(this.scale);
+    }
+
+    point(p, clip = false) {
+      const b = this.bounds();
+      if (!b.w || !b.h) return;
+      const x = (p.x - b.x - this.panX) / b.w + 0.5;
+      const y = (p.y - b.y - this.panY) / b.h + 0.5;
+      if (!clip && (x < 0 || x > 1 || y < 0 || y > 1)) return;
+      return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+    }
+
+    input(packet) {
+      if (!this.canvas.hidden && !this.isViewOnly()) this.onInput(packet);
+    }
+
+    pointer(pos, button, action) {
+      if (!pos || this.isViewOnly()) return;
+      this.cursor = pos;
+      this.input(button ? { type: 'mouse', button, action, ...pos } : { type: 'move', ...pos });
+    }
+
+    wheel(e) {
+      const p = { x: e.clientX, y: e.clientY };
+      const pos = this.point(p);
+      if (!pos) return;
+      e.preventDefault();
+      if (e.ctrlKey) return this.zoomBy(Math.exp(-e.deltaY / 240), p);
+      if (this.isViewOnly()) return;
+      this.pointer(pos);
+      this.input({ type: 'wheel', dx: 120 * Math.sign(e.deltaX), dy: -120 * Math.sign(e.deltaY) });
+    }
+
+    down(e) {
+      if (this.canvas.hidden) return;
+      const p = { x: e.clientX, y: e.clientY };
+      const direct = this.point(p);
+      const touch = e.pointerType === 'touch';
+      if (!touch && (!direct || !mouseButtons[e.button] || this.touches.size || this.isViewOnly())) return;
+      if (touch && this.mouse) return;
+      e.preventDefault();
+      this.canvas.focus({ preventScroll: true });
+      this.canvas.setPointerCapture?.(e.pointerId);
+      if (!touch) {
+        this.mouse = { id: e.pointerId, button: mouseButtons[e.button] };
+        this.pointer(direct, this.mouse.button, 'down');
+        return;
+      }
+
+      this.touches.set(e.pointerId, p);
+      if (this.touches.size === 1) {
+        this.gesture = { kind: 'tap', start: p, at: e.timeStamp, local: this.isViewOnly(),
+          pos: this.mode === 'touch' ? direct : this.cursor };
+        return;
+      }
+      const previous = this.gesture.kind;
+      if (previous === 'drag') this.pointer(this.cursor, 'left', 'up');
+      if (this.touches.size > 2 || previous === 'ignore') {
+        this.gesture = { kind: 'ignore' };
+        return;
+      }
+      const [a, b] = this.touches.values();
+      this.gesture = { kind: 'pair', mid: center(a, b), gap: distance(a, b),
+        canClick: previous === 'tap', local: this.gesture.local || this.isViewOnly(), at: e.timeStamp, dx: 0, dy: 0 };
+    }
+
+    move(e) {
+      const p = { x: e.clientX, y: e.clientY };
+      if (e.pointerType !== 'touch') {
+        if (e.buttons && !this.mouse) return;
+        if (!this.touches.size && (!this.mouse || e.pointerId === this.mouse.id))
+          this.pointer(this.point(p, !!this.mouse));
+        return;
+      }
+      const prev = this.touches.get(e.pointerId);
+      if (!prev) return;
+      const g = this.gesture;
+      this.touches.set(e.pointerId, p);
+      if (g.kind === 'ignore') return;
+      if (this.touches.size === 2) {
+        // Pointer events arrive separately for each finger. Read both positions
+        // together so a parallel swipe is not mistaken for an initial pinch.
+        if (!root.requestAnimationFrame) return this.twoFingers();
+        if (!g.queued) {
+          g.queued = true;
+          root.requestAnimationFrame(() => {
+            if (this.gesture !== g) return;
+            g.queued = false;
+            this.twoFingers();
+          });
+        }
+        return;
+      }
+      if (g.kind === 'tap') {
+        if (distance(p, g.start) < 7) return;
+        const hold = e.timeStamp - g.at >= 320;
+        if (g.local || this.isViewOnly() || !g.pos || (this.scale > 1 && this.mode === 'touch' && !hold)) {
+          g.kind = 'pan';
+        } else if (hold || this.mode === 'touch') {
+          g.kind = 'drag';
+          this.pointer(g.pos, 'left', 'down');
+        } else g.kind = 'move';
+      }
+      if (g.kind === 'pan') return this.zoomBy(1, prev, p);
+      if (this.mode === 'touch') return this.pointer(this.point(p, true));
+      const b = this.bounds();
+      if (!b.w || !b.h) return;
+      const pos = {
+        x: clamp(g.pos.x + (p.x - g.start.x) / b.w, 0, 1),
+        y: clamp(g.pos.y + (p.y - g.start.y) / b.h, 0, 1)
+      };
+      // Keep a relative trackpad cursor visible at the edges while zoomed.
+      if (this.scale > 1) {
+        const cx = (pos.x - 0.5) * b.w + this.panX;
+        const cy = (pos.y - 0.5) * b.h + this.panY;
+        this.panX += clamp(cx, -b.width / 2, b.width / 2) - cx;
+        this.panY += clamp(cy, -b.height / 2, b.height / 2) - cy;
+        this.transform();
+      }
+      this.pointer(pos);
+    }
+
+    twoFingers() {
+      const [a, b] = this.touches.values();
+      const g = this.gesture;
+      const mid = center(a, b);
+      const gap = distance(a, b);
+      if (g.kind === 'pair') {
+        const translation = distance(mid, g.mid);
+        const spread = Math.abs(gap - g.gap);
+        if (spread < 9 && translation < 8) return;
+        // Lock the gesture until both fingers lift. A pinch must never emit
+        // remote wheel events halfway through a zoom.
+        if (spread > translation * 1.4 || g.local || this.isViewOnly()) g.kind = 'zoom';
+        else {
+          g.kind = 'scroll';
+          this.pointer(this.mode === 'trackpad' ? this.cursor : this.point(g.mid, true));
+        }
+      }
+      if (g.kind === 'zoom') {
+        this.zoomBy(Math.max(1, gap) / Math.max(1, g.gap), g.mid, mid);
+      } else {
+        g.dx += mid.x - g.mid.x;
+        g.dy += mid.y - g.mid.y;
+        const x = Math.trunc(g.dx / 24), y = Math.trunc(g.dy / 24);
+        if (x || y) {
+          this.input({ type: 'wheel', dx: -120 * x, dy: 120 * y });
+          g.dx -= x * 24;
+          g.dy -= y * 24;
+        }
+      }
+      g.mid = mid;
+      g.gap = gap;
+    }
+
+    up(e) {
+      if (e.pointerType !== 'touch') {
+        if (this.mouse?.id !== e.pointerId) return;
+        const { button } = this.mouse;
+        this.mouse = null;
+        this.pointer(this.point({ x: e.clientX, y: e.clientY }, true) || this.cursor, button, 'up');
+        return;
+      }
+      if (!this.touches.has(e.pointerId)) return;
+      const g = this.gesture;
+      if (g.queued) this.twoFingers();
+      this.touches.delete(e.pointerId);
+      this.gesture = this.touches.size ? { kind: 'ignore' } : null;
+      if (g.local) return;
+      if (g.kind === 'drag') this.pointer(this.cursor, 'left', 'up');
+      if (g.kind === 'tap') this.pointer(g.pos, e.timeStamp - g.at >= 520 ? 'right' : 'left', 'click');
+      if (g.kind === 'pair' && g.canClick && e.timeStamp - g.at <= 450)
+        this.pointer(this.mode === 'trackpad' ? this.cursor : this.point(g.mid), 'right', 'click');
+    }
+  }
+
   root.WaterTubeNativePeer = WaterTubeNativePeer;
+  root.WaterTubeTouch = WaterTubeTouch;
 })(typeof window === 'undefined' ? globalThis : window);

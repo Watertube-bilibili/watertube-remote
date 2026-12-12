@@ -43,6 +43,14 @@ static class NativeFeatures
         Assert(magic.Length==102 && magic[0]==255 && magic[5]==255 && magic[6]==170 && magic[101]==51);
         Console.WriteLine("[features] per-user DPAPI, PIN persistence, offline preference, WSS URL and WoL passed");
 
+        // Test the encoding only. Never pass real keyboard input to the OS.
+        var keys=NativeHostEngine.TextInput("水管😀\t\n");
+        Assert(keys.Length==12 && keys[0].U.ki.wScan=='水' && keys[1].U.ki.dwFlags==6);
+        Assert(Char.IsHighSurrogate((char)keys[4].U.ki.wScan) && Char.IsLowSurrogate((char)keys[6].U.ki.wScan));
+        Assert(keys[8].U.ki.wVk==9 && keys[10].U.ki.wVk==13);
+        Assert(NativeHostEngine.TextInput("bad\0").Length==0 && NativeHostEngine.TextInput("\uD800").Length==0);
+        Assert(NativeHostEngine.TextInput(new string('x',501)).Length==0);
+        Console.WriteLine("[features] IME Unicode, supplementary pairs, controls and input bounds passed");
         string dir=Path.Combine(root,"receiver");
         var files=new IncomingFiles(dir);
         string id=Guid.NewGuid().ToString("N"), filename="样例.txt", destination=Path.Combine(dir,filename);
@@ -57,6 +65,9 @@ static class NativeFeatures
         files.Receive(Chunk(id,"partial.txt",0,"x",false));
         ExpectError(files,Chunk(id,"partial.txt",2,"y",true));
         files.Receive(Chunk(id,"cancel.txt",0,"abc",false));
+        files.Cancel(id);
+        Assert(Directory.GetFiles(dir).Length==1);
+        files.Receive(Chunk(id,"disconnect.txt",0,"abc",false));
         files.CancelAll();
         Assert(Directory.GetFiles(dir).Length==1);
         Console.WriteLine("[features] gated file transfers, no overwrite, chunk order and partial cleanup passed");

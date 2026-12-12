@@ -361,7 +361,11 @@
         if (state === 'closed') finish('对方已断开连接。');
         if (state === 'failed') finish(detail || '连接失败，请重试。', true);
       },
-      onApproved() { if (s === session) showDesktop(s); },
+      onApproved({ monitors } = {}) {
+        if (s !== session) return;
+        if (monitors?.length) s.monitors = monitors;
+        showDesktop(s);
+      },
       onError(reason) { if (s === session) finish(reason, true); },
       onFrame: (jpeg, width, height) => draw(s, jpeg, width, height),
       onMeta(msg) {
@@ -373,9 +377,11 @@
   }
 
   function showDesktop(s) {
+    clearTimeout(s.timer);
     if (pairing.open) { pairing.close(); resetManual(); }
     $('workspace').hidden = true;
     $('session').hidden = false;
+    syncViewport();
     $('desktop').hidden = true;
     $('frame-note').hidden = false;
     text('peer-name', s.name);
@@ -384,7 +390,7 @@
     $('monitor').replaceChildren();
     s.monitors.forEach((item, i) => {
       const option = document.createElement('option');
-      option.textContent = '屏幕 ' + (i + 1) + ' · ' + item.width + ' × ' + item.height;
+      option.textContent = '屏幕 ' + (i + 1) + (item.primary ? '（主屏）' : '') + ' · ' + item.width + ' × ' + item.height;
       option.value = String(i);
       $('monitor').append(option);
     });
@@ -421,7 +427,8 @@
       if (canvas.hidden) {
         canvas.hidden = false;
         $('frame-note').hidden = true;
-        canvas.focus();
+        updateViewOnly();
+        if (document.activeElement !== $('ime') && !options.open) canvas.focus();
       }
       frames++;
     } finally {
@@ -435,6 +442,11 @@
     if (!s) return;
     release();
     showKeyboard(false);
+    touch.reset();
+    $('file-task').hidden = true;
+    $('file-picker').value = '';
+    text('file-note', '');
+    $('file-picker').onchange = null;
     session = null;
     clearTimeout(s.timer);
     clearInterval(streamTimer);
@@ -478,11 +490,16 @@
       name === 'native' ? '原始屏幕分辨率，兼顾清晰度与流畅度。' : '限制画面高度，在较慢的网络下减少流量。');
   }
   function applyStream() {
-    session?.peer?.setStream(quality, Number($('fps').value), Number($('monitor').value));
+    const monitor = Number($('monitor').value);
+    if (session?.peer && monitor !== session.monitor) {
+      touch.reset();
+      session.monitor = monitor;
+    }
+    session?.peer?.setStream(quality, Number($('fps').value), monitor);
   }
   presets.forEach(btn => { btn.onclick = () => chooseQuality(btn.dataset.quality); });
   document.querySelectorAll('.settings').forEach(btn => {
-    btn.onclick = () => { release(); options.showModal(); };
+    btn.onclick = () => { release(); showKeyboard(false); options.showModal(); };
   });
   options.onclose = () => {
     applyStream();
@@ -500,155 +517,409 @@
   };
   $('end').onclick = () => finish('已断开连接。');
 
+  function canInput() {
+    const peer = session?.peer;
+    return peer?.approved && peer.canControl && !peer.viewOnly && !canvas.hidden && !document.hidden;
+  }
   function input(packet) {
-    if (session?.peer?.approved && !canvas.hidden) session.peer.sendInput(packet);
+    if (canInput() || (packet.type === 'releaseAll' && session?.peer?.approved && !session.peer.viewOnly)) {
+      return session.peer.sendInput(packet);
+    }
+    return false;
   }
   function key(vk, action) { input({ type: 'key', vk, action }); }
-  function mouse(point, button, action) { input({ type: 'mouse', ...point, button, action }); }
+  function chord(keys) {
+    for (const vk of keys) key(vk, 'down');
+    for (let i = keys.length - 1; i >= 0; i--) key(keys[i], 'up');
+  }
   function updateViewOnly() {
     const peer = session.peer;
     $('view').disabled = !peer.canControl;
     $('view').setAttribute('aria-pressed', String(peer.viewOnly));
     $('view').title = peer.canControl ? '切换仅观看模式' : '对方仅允许观看';
     $('view').setAttribute('aria-label', $('view').title);
-    $('keyboard').disabled = peer.viewOnly;
+    $('keyboard').disabled = !canInput();
+    $('file-send').disabled = !canInput() || !peer.allowFiles || !!session.sending;
+    $('file-send').title = !peer.allowFiles ? '对方未允许传文件' :
+      peer.viewOnly ? '仅观看时不能传文件' : '发送文件到对方电脑';
     if (peer.viewOnly) showKeyboard(false);
   }
   $('view').onclick = () => {
     release();
+    if (session.sending) session.peer.cancelFile();
     session.peer.setViewOnly(!session.peer.viewOnly);
     updateViewOnly();
     canvas.focus();
   };
-  function showKeyboard(on) {
-    $('keypad').hidden = !on;
-    $('keyboard').setAttribute('aria-expanded', String(on));
-  }
-  $('keyboard').onclick = () => {
+
+  // The picker is opened only by a user action and tied to this approved peer.
+  const picker = $('file-picker');
+  $('file-send').onclick = () => {
+    const s = session;
+    if (!canInput() || !s.peer.allowFiles || s.sending) return;
     release();
-    showKeyboard($('keypad').hidden);
-    canvas.focus();
+    showKeyboard(false);
+    picker.value = '';
+    picker.onchange = async () => {
+      const file = picker.files[0];
+      picker.value = '';
+      if (!file || s !== session || !canInput() || !s.peer.allowFiles || s.sending) return;
+      const meter = $('file-progress');
+      $('file-task').hidden = false;
+      meter.hidden = true;
+      text('file-close', '关闭');
+      if (!file.size || file.size > 1024 ** 3) {
+        text('file-note', '请选择非空文件，单个文件最大 1 GiB。');
+        return;
+      }
+      s.sending = true;
+      updateViewOnly();
+      meter.value = 0;
+      meter.hidden = false;
+      text('file-close', '取消');
+      text('file-note', '等待对方接收 · ' + file.name);
+      try {
+        await s.peer.sendFile(file, (sent, total) => {
+          if (s !== session || !s.sending) return;
+          meter.value = sent / total;
+          text('file-note', (sent === total ? '等待保存' : Math.floor(meter.value * 100) + '%') + ' · ' + file.name);
+        });
+        if (s === session) text('file-note', '对方已保存 · ' + file.name);
+      } catch (e) {
+        if (s === session) text('file-note', e.message || '发送失败，请重试。');
+      } finally {
+        s.sending = false;
+        if (s === session) {
+          meter.hidden = true;
+          text('file-close', '关闭');
+          updateViewOnly();
+        }
+      }
+    };
+    picker.click();
+  };
+  $('file-close').onclick = () => {
+    if (session?.sending) session.peer.cancelFile();
+    else $('file-task').hidden = true;
   };
 
-  // Each onscreen modifier applies to the next key only.
+  const tray = $('keypad'), ime = $('ime');
+  const modes = [...document.querySelectorAll('[data-panel]')];
+  let keyboardMode = matchMedia('(pointer: coarse)').matches ? 'phone' : 'pc-keys';
+  function showKeyboard(on, mode = keyboardMode) {
+    const gestures = mode === 'pointer';
+    if (on && !gestures && !canInput()) return;
+    if (on && !gestures) keyboardMode = mode;
+    tray.hidden = !on;
+    $('keyboard').setAttribute('aria-expanded', String(on && !gestures));
+    $('gestures').setAttribute('aria-expanded', String(on && gestures));
+    $('key-modes').hidden = gestures;
+    $('touch-heading').hidden = !gestures;
+    for (const btn of modes) btn.setAttribute('aria-pressed', String(btn.dataset.panel === mode));
+    for (const panel of tray.querySelectorAll('.tray-panel')) panel.hidden = !on || panel.id !== mode;
+    if (gameEdit) toggleEdit(false);
+    $('game-overlay').hidden = !on || mode !== 'gaming';
+    if (on && mode === 'phone') ime.focus({ preventScroll: true });
+    else {
+      ime.blur();
+      if (on || !$('session').hidden) canvas.focus({ preventScroll: true });
+    }
+  }
+  function changeTray(mode) {
+    release();
+    showKeyboard(!!mode, mode);
+  }
+  $('keyboard').onclick = () => changeTray($('keyboard').getAttribute('aria-expanded') === 'true' ? null : keyboardMode);
+  $('gestures').onclick = () => changeTray($('gestures').getAttribute('aria-expanded') === 'true' ? null : 'pointer');
+  $('hide-keypad').onclick = () => changeTray(null);
+  for (const btn of modes) btn.onclick = () => changeTray(btn.dataset.panel);
+
+  // WebViews can resize the layout viewport or just the visual viewport for the IME.
+  function syncViewport() {
+    if ($('session').hidden || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    if (vv.scale !== 1) return;
+    $('session').style.height = vv.height + 'px';
+    $('session').style.top = vv.offsetTop + 'px';
+  }
+  window.visualViewport?.addEventListener('resize', syncViewport);
+  window.visualViewport?.addEventListener('scroll', syncViewport);
+
+  // Process committed text only. Some IMEs dispatch their final input after
+  // compositionend; coalesce the two events using the textarea's actual value.
+  let composing = false, commitTimer;
+  function resetText() {
+    clearTimeout(commitTimer);
+    composing = false;
+    ime.value = '';
+  }
+  function commitText() {
+    clearTimeout(commitTimer);
+    if (composing || document.activeElement !== ime || tray.hidden || !canInput()) return;
+    const value = ime.value.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+    ime.value = '';
+    let chunk = '';
+    for (const c of value) {
+      if (chunk.length + c.length > 500) {
+        input({ type: 'text', text: chunk });
+        chunk = '';
+      }
+      chunk += c;
+    }
+    if (chunk) input({ type: 'text', text: chunk });
+  }
+  ime.addEventListener('compositionstart', () => { composing = true; });
+  ime.addEventListener('compositionend', () => { composing = false; commitTimer = setTimeout(commitText, 0); });
+  ime.oninput = e => { if (!e.isComposing && !composing) commitText(); };
+  ime.onbeforeinput = e => {
+    if (composing || e.isComposing || ime.value) return;
+    const vk = { deleteContentBackward: 8, deleteContentForward: 46, insertLineBreak: 13, insertParagraph: 13 }[e.inputType];
+    if (vk) { e.preventDefault(); chord([vk]); }
+  };
+  ime.onkeydown = e => {
+    if (e.isComposing || composing || e.keyCode === 229 || ime.value) return;
+    if (e.key === 'Escape') { changeTray(null); return; }
+    const vk = { Backspace: 8, Enter: 13, Delete: 46, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[e.key];
+    if (vk) { e.preventDefault(); chord([vk]); }
+  };
+  ime.onblur = resetText;
+  for (const btn of $('phone').querySelectorAll('button')) {
+    btn.onpointerdown = e => e.preventDefault();
+    btn.onclick = () => { ime.focus({ preventScroll: true }); chord([Number(btn.dataset.vk)]); };
+  }
+
+  // A 104-key layout. Modifiers latch for a single chord, including combinations.
+  const keyRows = [
+    ['Esc', ...Array.from({length: 12}, (_, i) => 'F' + (i + 1)), 'PrtSc', 'ScrLk', 'Pause'],
+    ['\x60', ...'1234567890-=', '退格', 'Ins', 'Home', 'PgUp', 'Num', 'N/', 'N*', 'N-'],
+    ['Tab', ...'QWERTYUIOP[]\\', 'Del', 'End', 'PgDn', 'N7', 'N8', 'N9', 'N+'],
+    ['Caps', ..."ASDFGHJKL;'", '回车', 'N4', 'N5', 'N6'],
+    ['Shift', ...'ZXCVBNM,./', '右Shift', '↑', 'N1', 'N2', 'N3', 'N回车'],
+    ['Ctrl', 'Win', 'Alt', '空格', '右Alt', '右Win', '菜单', '右Ctrl', '←', '↓', '→', 'N0', 'N.']
+  ];
+  const keys = {
+    Esc: 27, PrtSc: 44, ScrLk: 145, Pause: 19, 退格: 8, Ins: 45, Home: 36, PgUp: 33, Num: 144,
+    Tab: 9, Del: 46, End: 35, PgDn: 34, Caps: 20, 回车: 13, Shift: 16, 右Shift: 161,
+    Ctrl: 17, Win: 91, Alt: 18, 空格: 32, 右Alt: 165, 右Win: 92, 菜单: 93, 右Ctrl: 163,
+    '←': 37, '↑': 38, '→': 39, '↓': 40, 'N/': 111, 'N*': 106, 'N-': 109, 'N+': 107,
+    'N回车': 13, 'N.': 110, '\x60': 192, '-': 189, '=': 187, '[': 219, ']': 221,
+    '\\': 220, ';': 186, "'": 222, ',': 188, '.': 190, '/': 191
+  };
   const modifiers = new Map();
-  const special = { 'Esc': 27, 'Tab': 9, '空格': 32, '退格': 8, '回车': 13,
-    'Ctrl': 17, 'Alt': 18, 'Shift': 16, '↑': 38, '↓': 40, '←': 37, '→': 39, '.': 190 };
   function clearModifiers() {
     for (const btn of modifiers.values()) btn.setAttribute('aria-pressed', 'false');
     modifiers.clear();
   }
-  for (const row of ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM.',
-    ['Esc', 'Ctrl', 'Alt', 'Shift', 'Tab', '空格', '退格', '回车'], ['←', '↑', '↓', '→']]) {
-    const group = document.createElement('div');
+  function button(label) {
+    const btn = document.createElement('button');
+    btn.textContent = label;
+    return btn;
+  }
+  const keyboard = document.createElement('div');
+  keyboard.className = 'keyboard-layout';
+  // Quarter-key units keep the navigation cluster and numeric keypad aligned.
+  const starts = { F1: 8, F5: 26, F9: 44, PrtSc: 62, Ins: 62, Del: 62, '↑': 66, '←': 62,
+    Num: 76, N7: 76, N4: 76, N1: 76, N0: 76 };
+  const widths = { 退格: 8, Tab: 6, '\\': 6, Caps: 7, 回车: 9, Shift: 9, 右Shift: 11, 空格: 25, N0: 8 };
+  for (const [i, row] of keyRows.entries()) {
+    let col = 0;
     for (const label of row) {
-      const btn = document.createElement('button');
-      btn.textContent = label;
-      const vk = special[label] || label.charCodeAt(0);
+      const btn = button(label);
+      col = starts[label] ?? col;
+      const width = widths[label] || (i === 5 && col < 60 ? 5 : 4);
+      btn.style.gridColumn = (col + 1) + ' / span ' + width;
+      btn.style.gridRow = (i + 1) + ' / span ' + (['N+', 'N回车'].includes(label) ? 2 : 1);
+      col += width;
+      const vk = keys[label] ||= /^F\d+$/.test(label) ? 111 + Number(label.slice(1)) :
+        /^N\d$/.test(label) ? 96 + Number(label[1]) : label.charCodeAt(0);
+      $('game-choice').add(new Option(label, label));
+      const modifier = /^(右)?(Ctrl|Alt|Shift|Win)$/.test(label);
+      if (modifier) btn.setAttribute('aria-pressed', 'false');
       btn.onclick = () => {
-        if (['Ctrl', 'Alt', 'Shift'].includes(label)) {
+        if (modifier) {
           if (modifiers.has(vk)) modifiers.delete(vk);
           else modifiers.set(vk, btn);
           btn.setAttribute('aria-pressed', String(modifiers.has(vk)));
-          return;
+        } else {
+          chord([...modifiers.keys(), vk]);
+          clearModifiers();
         }
-        for (const mod of modifiers.keys()) key(mod, 'down');
-        key(vk, 'down');
-        key(vk, 'up');
-        for (const mod of modifiers.keys()) key(mod, 'up');
-        clearModifiers();
       };
-      group.append(btn);
+      keyboard.append(btn);
     }
-    $('keypad').append(group);
+  }
+  $('pc-keys').append(keyboard);
+  const shortcuts = {
+    显示桌面: 'Win D', 文件管理: 'Win E', 切换窗口: 'Alt Tab', 任务视图: 'Win Tab',
+    任务管理器: 'Ctrl Shift Esc', 最小化: 'Win ↓', 左分屏: 'Win ←', 右分屏: 'Win →',
+    全选: 'Ctrl A', 复制: 'Ctrl C', 粘贴: 'Ctrl V', 剪切: 'Ctrl X', 撤销: 'Ctrl Z', 保存: 'Ctrl S',
+    查找: 'Ctrl F', 切换输入法: 'Win 空格'
+  };
+  for (const [name, combo] of Object.entries(shortcuts)) {
+    const btn = button(name);
+    const hint = document.createElement('span');
+    hint.textContent = combo.replaceAll(' ', '+');
+    btn.append(hint);
+    btn.onclick = () => chord(combo.split(' ').map(k => keys[k]));
+    $('shortcuts').append(btn);
   }
 
-  // Ignore letterboxed areas and normalize coordinates against the actual image.
-  function point(e, clip) {
-    const bounds = canvas.getBoundingClientRect();
-    const ratio = Math.min(bounds.width / canvas.width, bounds.height / canvas.height);
-    const w = canvas.width * ratio, h = canvas.height * ratio;
-    const x = (e.clientX - bounds.left - (bounds.width - w) / 2) / w;
-    const y = (e.clientY - bounds.top - (bounds.height - h) / 2) / h;
-    if (!clip && (x < 0 || y < 0 || x > 1 || y > 1)) return;
-    return { x: Math.max(0, Math.min(x, 1)), y: Math.max(0, Math.min(y, 1)) };
+  // Store layout only. During editing the keys can be dragged without
+  // forwarding clicks or keypresses. Positions remain relative on rotation.
+  const overlay = $('game-overlay'), held = new Map();
+  const defaults = () => [
+    { label: 'W', x: .20, y: .54 }, { label: 'A', x: .07, y: .78 },
+    { label: 'S', x: .20, y: .78 }, { label: 'D', x: .33, y: .78 },
+    { label: 'E', x: .82, y: .54 }, { label: '空格', x: .89, y: .78 }
+  ];
+  let gameEdit = false, selected, dragging, layout = defaults();
+  const layoutKey = 'wt_keyboard_layout';
+  try {
+    const data = JSON.parse(localStorage.getItem(layoutKey));
+    if (Array.isArray(data) && data.length && data.length <= 20 &&
+        data.every(p => typeof p?.label === 'string' && Number.isInteger(keys[p.label]) &&
+          Number.isFinite(p.x) && p.x >= 0 && p.x <= 1 && Number.isFinite(p.y) && p.y >= 0 && p.y <= 1)) layout = data;
+  } catch {}
+  const gameHelp = () => text('game-help', gameEdit ? '拖动按键调整位置，点按选中后可删除。最多 20 个键。' :
+    '按住可连续移动，支持同时按下多个键。收起键盘即可隐藏。');
+  function saveLayout() {
+    try { localStorage.setItem(layoutKey, JSON.stringify(layout)); }
+    catch { text('game-help', '当前浏览器未允许保存，布局仅本次生效。'); }
   }
-  let finger, lastMove = 0;
-  const touches = new Set();
-  const buttons = ['left', 'middle', 'right'];
-  function release() {
-    input({ type: 'releaseAll' });
-    finger = null;
-    touches.clear();
-    clearModifiers();
+  function position(btn, p) {
+    btn.style.left = 'clamp(24px, ' + (p.x * 100) + '%, 100% - 24px)';
+    btn.style.top = 'clamp(24px, ' + (p.y * 100) + '%, 100% - 24px)';
   }
-  canvas.oncontextmenu = e => e.preventDefault();
-  canvas.onpointerdown = (e) => {
-    if (session?.peer?.viewOnly) return;
-    const p = point(e);
-    if (!p) return;
-    e.preventDefault();
-    canvas.focus();
-    canvas.setPointerCapture(e.pointerId);
-    if (e.pointerType !== 'touch') return mouse(p, buttons[e.button] || 'left', 'down');
-    touches.add(e.pointerId);
-    if (touches.size === 1) {
-      finger = { id: e.pointerId, p, x: e.clientX, y: e.clientY, start: performance.now() };
-    } else if (finger) {
-      if (finger.drag) input({ type: 'releaseAll' });
-      finger.scroll = true;
-      finger.drag = false;
-      finger.y = e.clientY;
-      finger.id = e.pointerId;
-    }
-  };
-  canvas.onpointermove = (e) => {
-    if (session?.peer?.viewOnly) return;
-    const p = point(e, !!e.buttons);
-    if (!p) return;
-    if (e.pointerType === 'touch') {
-      if (!finger || finger.id !== e.pointerId) return;
-      if (finger.scroll) {
-        const delta = e.clientY - finger.y;
-        if (Math.abs(delta) > 14) {
-          input({ type: 'wheel', dx: 0, dy: 120 * Math.sign(delta) });
-          finger.y = e.clientY;
+  function selectGameKey(item) {
+    selected = item;
+    [...overlay.children].forEach((btn, i) => btn.classList.toggle('selected', layout[i] === item));
+    $('game-delete').disabled = !item || layout.length === 1;
+    $('game-add').disabled = layout.length >= 20;
+  }
+  function paintLayout() {
+    overlay.replaceChildren();
+    for (const item of layout) {
+      const btn = button(item.label);
+      const vk = keys[item.label];
+      position(btn, item);
+      btn.oncontextmenu = e => e.preventDefault();
+      btn.onpointerdown = e => {
+        e.preventDefault();
+        if (!canInput() || e.button !== 0 || dragging || held.has(e.pointerId)) return;
+        btn.setPointerCapture(e.pointerId);
+        if (gameEdit) {
+          selectGameKey(item);
+          dragging = e.pointerId;
+        } else {
+          if (![...held.values()].includes(vk)) key(vk, 'down');
+          held.set(e.pointerId, vk);
+          btn.setAttribute('aria-pressed', 'true');
         }
-        return;
-      }
-      if (!finger.drag) {
-        if (Math.hypot(e.clientX - finger.x, e.clientY - finger.y) < 7) return;
-        mouse(finger.p, 'left', 'down');
-        finger.drag = true;
-      }
+      };
+      btn.onpointermove = e => {
+        if (!gameEdit || e.pointerId !== dragging) return;
+        const rect = overlay.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        item.x = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        item.y = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+        position(btn, item);
+      };
+      btn.onlostpointercapture = btn.onpointercancel = btn.onpointerup = e => {
+        if (dragging === e.pointerId) { dragging = null; saveLayout(); }
+        if (held.delete(e.pointerId)) {
+          if (![...held.values()].includes(vk)) key(vk, 'up');
+          btn.setAttribute('aria-pressed', 'false');
+        }
+      };
+      overlay.append(btn);
     }
-    if (performance.now() - lastMove < 12) return;
-    lastMove = performance.now();
-    input({ type: 'move', ...p });
+    selectGameKey(null);
+  }
+  function toggleEdit(on) {
+    gameEdit = on;
+    overlay.classList.toggle('editing', on);
+    text('game-edit', on ? '完成' : '编辑键位');
+    for (const id of ['game-add', 'game-delete', 'game-choice', 'game-reset']) $(id).hidden = !on;
+    selectGameKey(null);
+    gameHelp();
+  }
+  $('game-edit').onclick = () => { release(); toggleEdit(!gameEdit); };
+  $('game-add').onclick = () => {
+    const label = $('game-choice').value;
+    if (layout.length >= 20 || !Number.isInteger(keys[label])) return;
+    const existent = layout.find(p => keys[p.label] === keys[label]);
+    if (existent) {
+      selectGameKey(existent);
+      text('game-help', '已选中相同按键，拖动即可调整位置。');
+      return;
+    }
+    const item = { label, x: .5, y: .35 };
+    layout.push(item);
+    paintLayout();
+    selectGameKey(item);
+    gameHelp();
+    saveLayout();
   };
-  canvas.onpointerup = (e) => {
-    const p = point(e, true);
-    if (e.pointerType !== 'touch') return mouse(p, buttons[e.button] || 'left', 'up');
-    if (!touches.delete(e.pointerId) || !finger) return;
-    if (finger.drag) mouse(p, 'left', 'up');
-    else if (!finger.scroll) mouse(p, performance.now() - finger.start > 520 ? 'right' : 'left', 'click');
-    if (!touches.size) finger = null;
+  $('game-delete').onclick = () => {
+    if (selected && layout.length > 1) {
+      layout.splice(layout.indexOf(selected), 1);
+      paintLayout();
+      gameHelp();
+      saveLayout();
+    }
   };
-  canvas.onpointercancel = release;
-  canvas.addEventListener('wheel', (e) => {
-    if (e.ctrlKey || session?.peer?.viewOnly || !point(e)) return;
-    e.preventDefault();
-    input({ type: 'wheel', dx: 120 * Math.sign(e.deltaX), dy: -120 * Math.sign(e.deltaY) });
-  }, { passive: false });
+  $('game-reset').onclick = () => { layout = defaults(); paintLayout(); gameHelp(); saveLayout(); };
+  $('game-choice').value = 'Q';
+  paintLayout();
+  gameHelp();
+
+  const touch = new window.WaterTubeTouch({
+    canvas, stage: $('stage'), isViewOnly: () => !canInput() || gameEdit, onInput: input,
+    onZoom: scale => {
+      text('zoom-reset', Math.round(scale * 100) + '%');
+      $('zoom-out').disabled = scale <= 1;
+      $('zoom-in').disabled = scale >= 5;
+    }
+  });
+  function setTouchMode(trackpad) {
+    $('direct').setAttribute('aria-pressed', String(!trackpad));
+    $('trackpad').setAttribute('aria-pressed', String(trackpad));
+    touch.setMode(trackpad ? 'trackpad' : 'touch');
+    text('gesture-help', (trackpad ? '单指滑动移动光标，轻点单击。' : '轻点单击，长按松开右击，放大后滑动平移。') +
+      '按住再移动可拖拽，双指轻点右击、滑动滚动、捏合缩放。');
+  }
+  setTouchMode(false);
+  $('direct').onclick = () => setTouchMode(false);
+  $('trackpad').onclick = () => setTouchMode(true);
+  $('zoom-reset').onclick = () => touch.reset();
+  $('zoom-in').onclick = () => touch.zoomBy(1.25);
+  $('zoom-out').onclick = () => touch.zoomBy(.8);
+
+  function release() {
+    touch.release();
+    input({ type: 'releaseAll' });
+    clearModifiers();
+    resetText();
+    held.clear();
+    dragging = null;
+    for (const btn of overlay.children) btn.setAttribute('aria-pressed', 'false');
+  }
+  // Capture physical keys only while the remote picture has keyboard focus.
   for (const action of ['down', 'up']) {
-    canvas.addEventListener('key' + action, (e) => {
+    canvas.addEventListener('key' + action, e => {
       if (e.key === 'Escape') { canvas.blur(); return; }
-      if (session?.peer?.viewOnly || e.metaKey || e.isComposing || !e.keyCode || e.keyCode > 254) return;
+      if (!canInput() || e.metaKey || e.isComposing || e.keyCode === 229 || gameEdit) return;
+      const vk = /^Key[A-Z]$/.test(e.code) ? keys[e.code.slice(3)] :
+        /^Digit\d$/.test(e.code) ? keys[e.code.slice(5)] : e.keyCode;
+      if (!vk || vk > 254) return;
       e.preventDefault();
-      key(e.keyCode, action);
+      key(vk, action);
     });
   }
   canvas.onblur = release;
   window.addEventListener('blur', release);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) release();
+    else if (!$('session').hidden) updateViewOnly();
+  });
 })();

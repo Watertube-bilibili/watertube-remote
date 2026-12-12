@@ -199,6 +199,12 @@ namespace WaterTubeDesktop
         }
         private bool _qualitySelected;
         private readonly string[] _labels={"不限制","原画","1080P","720P","540P"};
+        public bool ChooseQuality(string name)
+        {
+            int index=Array.IndexOf(_qualities,name);
+            if(index<0) return false;
+            SetQuality(index,true);return true;
+        }
         private void SetQuality(int index,bool send)
         {
             _qIdx=index;
@@ -226,7 +232,7 @@ namespace WaterTubeDesktop
             ShowInTaskbar = false;
             TopMost = false;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(840, 48);
+            Size = new Size(858, 48);
             Opacity = 0.94;
             BackColor = Color.FromArgb(245, 249, 255);
 
@@ -291,6 +297,11 @@ namespace WaterTubeDesktop
             Disposed+=(o,e)=>_tip.Dispose();
             x += 94;
 
+            var keyboard=new GlassButton {Text="\uE765",AccessibleName="键盘与快捷键",Location=new Point(x,8),Size=new Size(44,32),
+                Kind=GlassBtnKind.Subtle,Font=new Font("Segoe MDL2 Assets",13f)};
+            keyboard.Click+=(s,e)=>_viewer.KeyboardMenu(keyboard);
+            _tip.SetToolTip(keyboard,"键盘、文字和快捷键");
+            x+=50;
             var relayBtn = new GlassButton { Text = "接力", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
             relayBtn.Click += (s, e) => _viewer.OpenRelayDialog();
             x += 64;
@@ -311,7 +322,7 @@ namespace WaterTubeDesktop
             discBtn.Click += (s, e) => _viewer.Close();
 
             MouseMove += (s, e) => { _mx = e.X; Invalidate(); };
-            Controls.AddRange(new Control[] { _route, _relayBadgeLbl, _telemetryLbl, _qualityBtn, relayBtn, ctrlBtn, filesBtn, fsBtn, discBtn });
+            Controls.AddRange(new Control[] { _route, _relayBadgeLbl, _telemetryLbl, _qualityBtn, keyboard, relayBtn, ctrlBtn, filesBtn, fsBtn, discBtn });
             IntPtr regionHandle=Win32Native.CreateRoundRectRgn(0,0,Width,Height,46,46);
             if (regionHandle!=IntPtr.Zero)
             {
@@ -342,7 +353,7 @@ namespace WaterTubeDesktop
     }
 
     // Full Native Double-Buffered Remote Desktop Viewer Form (with F11 Fullscreen & Scaling)
-    class RemoteViewerForm : Form
+    partial class RemoteViewerForm : Form
     {
         private readonly WaterTubeMainForm _main;
         private readonly string _sessionId;
@@ -421,10 +432,15 @@ namespace WaterTubeDesktop
                 if (!_isDemo) _main.NotifyViewerClosed(_sessionId);
             };
 
-            Deactivate += (s, e) => { if (!_isDemo) _main.SendSessionInput(_sessionId, new Dictionary<string, object>{{"type","releaseAll"}}); };
+            Deactivate += (s, e) => { _panning=false; if (!_isDemo) _main.SendSessionInput(_sessionId, new Dictionary<string, object>{{"type","releaseAll"}}); };
             MouseMove += (s, e) =>
             {
-                if (_viewOnly || _isDemo) return;
+                if(_panning)
+                {
+                    _pan=new Point(_startOffset.X+e.X-_panStart.X,_startOffset.Y+e.Y-_panStart.Y);
+                    Invalidate();return;
+                }
+                if (_viewOnly || _isDemo || _currentFrame==null) return;
                 if ((DateTime.UtcNow - _lastMoveSent).TotalMilliseconds < 15) return;
                 _lastMoveSent = DateTime.UtcNow;
                 PointF pt = ToNormalized(e.Location);
@@ -432,14 +448,19 @@ namespace WaterTubeDesktop
             };
             MouseDown += (s, e) =>
             {
-                if (_viewOnly || _isDemo) return;
+                if (e.Button==MouseButtons.Middle && _zoom>1)
+                {
+                    _panning=true;_panStart=e.Location;_startOffset=_pan;Capture=true;return;
+                }
+                if (_viewOnly || _isDemo || _currentFrame==null) return;
                 PointF pt = ToNormalized(e.Location);
                 string btn = e.Button == MouseButtons.Right ? "right" : (e.Button == MouseButtons.Middle ? "middle" : "left");
                 _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "mouse" }, { "button", btn }, { "action", "down" }, { "x", pt.X }, { "y", pt.Y }, { "monitor", _monitorIdx } });
             };
             MouseUp += (s, e) =>
             {
-                if (_viewOnly || _isDemo) return;
+                if (_panning && e.Button==MouseButtons.Middle) {_panning=false;Capture=false;return;}
+                if (_viewOnly || _isDemo || _currentFrame==null) return;
                 PointF pt = ToNormalized(e.Location);
                 string btn = e.Button == MouseButtons.Right ? "right" : (e.Button == MouseButtons.Middle ? "middle" : "left");
                 _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "mouse" }, { "button", btn }, { "action", "up" }, { "x", pt.X }, { "y", pt.Y }, { "monitor", _monitorIdx } });
@@ -448,8 +469,7 @@ namespace WaterTubeDesktop
             {
                 if ((ModifierKeys & Keys.Control) != 0)
                 {
-                    _zoom = Math.Max(1.0f, Math.Min(3.0f, _zoom + (e.Delta > 0 ? 0.15f : -0.15f)));
-                    Invalidate();
+                    ZoomAt(_zoom+(e.Delta>0?0.2f:-0.2f),e.Location);
                     return;
                 }
                 if (!_viewOnly && !_isDemo)
@@ -459,6 +479,7 @@ namespace WaterTubeDesktop
             };
             KeyDown += (s, e) =>
             {
+                if(e.Control && e.Shift && e.KeyCode==Keys.K) {_main.OpenConsole();e.SuppressKeyPress=true;return;}
                 if (e.KeyCode == Keys.F11 || (e.Control && e.Shift && e.KeyCode == Keys.F))
                 {
                     ToggleFullscreen();
@@ -519,7 +540,11 @@ namespace WaterTubeDesktop
             }
         }
 
-        public void SetRoute(string route) { _hud.SetRoute(route); }
+        public void SetRoute(string route)
+        {
+            if(route=="TCP 中转" && _routeName=="协商中") {_qualityName="540p";_targetFps=20;}
+            _routeName=route;_hud.SetRoute(route);
+        }
 
         public void SetFilePermission(bool allow) { AllowDrop=allow;_hud.SetFilePermission(allow); }
         public void SetViewOnly(bool value) { _forceViewOnly=_viewOnly=value; if (value) Text += "  ·  仅查看"; }
@@ -597,7 +622,9 @@ namespace WaterTubeDesktop
         {
             float scale = Math.Min((float)ClientSize.Width / Math.Max(1, imgW), (float)ClientSize.Height / Math.Max(1, imgH)) * _zoom;
             int w = (int)(imgW * scale), h = (int)(imgH * scale);
-            return new Rectangle((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
+            int dx=Math.Max(0,(w-ClientSize.Width)/2),dy=Math.Max(0,(h-ClientSize.Height)/2);
+            return new Rectangle((ClientSize.Width-w)/2+Math.Max(-dx,Math.Min(dx,_pan.X)),
+                (ClientSize.Height-h)/2+Math.Max(-dy,Math.Min(dy,_pan.Y)),w,h);
         }
 
         private PointF ToNormalized(Point p)
@@ -629,6 +656,7 @@ namespace WaterTubeDesktop
 
         public void SendStreamConfig(string quality, int fps)
         {
+            _qualityName=quality;_targetFps=fps;
             if (!_isDemo) _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "stream-config" }, { "quality", quality }, { "fps", fps } });
         }
 
@@ -640,11 +668,26 @@ namespace WaterTubeDesktop
             menu.Items.AddRange(new ToolStripItem[] { viewItem, new ToolStripSeparator() });
             menu.Closed+=(s,e)=>menu.Dispose();
 
+            var rates=new ToolStripMenuItem("帧率目标  ·  "+_targetFps+" FPS");
+            foreach(int rate in new[]{15,20,30,45,60,90,120,144})
+            {
+                int n=rate;
+                var option=new ToolStripMenuItem(n+" FPS") {Checked=n==_targetFps};
+                option.Click+=(s,e)=>SendStreamConfig(_qualityName,n);
+                rates.DropDownItems.Add(option);
+            }
+            menu.Items.Add(rates);
+            menu.Items.Add("适应窗口     Ctrl+滚轮缩放，中键平移",null,(s,e)=>ZoomAt(1,Point.Empty));
+            var above=new ToolStripMenuItem("窗口置顶") {Checked=TopMost};
+            above.Click+=(s,e)=>TopMost=!TopMost;
+            menu.Items.Add(above);
+            menu.Items.Add("水管命令行",null,(s,e)=>_main.OpenConsole());
+            menu.Items.Add(new ToolStripSeparator());
             for (int i = 0; i < Math.Max(1, _monitors.Count); i++)
             {
                 int idx = i;
                 var mItem = new ToolStripMenuItem("切换屏幕 " + (i + 1)) { Checked = _monitorIdx == i };
-                mItem.Click += (s, e) => { _monitorIdx = idx; if (!_isDemo) _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "monitor" }, { "monitor", idx } }); };
+                mItem.Click += (s,e)=>ChangeScreen(idx);
                 menu.Items.Add(mItem);
             }
             menu.Items.Add(new ToolStripSeparator());

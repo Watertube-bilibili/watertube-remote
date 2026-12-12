@@ -265,6 +265,23 @@ namespace WaterTubeDesktop
             }
         }
 
+        public static byte[] PausedFrame()
+        {
+            using (var image=new Bitmap(960,540))
+            using (var g=Graphics.FromImage(image))
+            using (var title=new Font("Microsoft YaHei UI",24f,FontStyle.Bold))
+            using (var detail=new Font("Microsoft YaHei UI",13f))
+            using (var centered=new StringFormat {Alignment=StringAlignment.Center})
+            using (var output=new MemoryStream())
+            {
+                g.Clear(Color.FromArgb(21,35,61));
+                g.DrawString("对方已暂停共享",title,Brushes.White,480,210,centered);
+                g.DrawString("画面和操作已暂停，等待对方恢复",detail,Brushes.LightSteelBlue,480,277,centered);
+                image.Save(output,ImageFormat.Jpeg);
+                return output.ToArray();
+            }
+        }
+
         private static readonly ImageCodecInfo JpegCodec=GetJpegCodec();
         private byte[] EncodeFrame(Bitmap rawBmp,out int outWidth,out int outHeight)
         {
@@ -355,6 +372,14 @@ namespace WaterTubeDesktop
                 return;
             }
             if (_preview || !_cfg.AllowControl) return;
+            if (type == "text")
+            {
+                var input=TextInput(JsonHelper.Str(cmd,"text",""));
+                if (input.Length==0) return;
+                ReleaseAllModifiers();
+                Win32Native.SendInput((uint)input.Length,input,Marshal.SizeOf(typeof(Win32Native.INPUT)));
+                return;
+            }
             if (type == "move")
             {
                 MoveToNormalized(JsonHelper.Dbl(cmd, "x", 0.5), JsonHelper.Dbl(cmd, "y", 0.5), monitor);
@@ -391,6 +416,8 @@ namespace WaterTubeDesktop
             }
         }
 
+        public void CancelTransfers() { _incomingFiles.CancelAll(); }
+
         public void RestoreOnDisconnect()
         {
             ReleaseAllModifiers();
@@ -402,6 +429,8 @@ namespace WaterTubeDesktop
         {
             if (_preview || !_cfg.AllowFiles)
                 return new Dictionary<string, object> { { "type", "file-error" }, { "error", "被控端未授权文件传输" } };
+            if (JsonHelper.Str(msg,"type","")=="file-cancel")
+            { _incomingFiles.Cancel(JsonHelper.Str(msg,"transferId","")); return null; }
             return _incomingFiles.Receive(msg);
         }
 
@@ -458,6 +487,30 @@ namespace WaterTubeDesktop
                 list.Add(inp);
             }
             if (list.Count > 0) Win32Native.SendInput((uint)list.Count, list.ToArray(), Marshal.SizeOf(typeof(Win32Native.INPUT)));
+        }
+
+        // Committed IME text is delivered as UTF-16. The user's clipboard never
+        // needs to be read, replaced or synchronized for phone text entry.
+        internal static Win32Native.INPUT[] TextInput(string value)
+        {
+            if (String.IsNullOrEmpty(value) || value.Length>500) return new Win32Native.INPUT[0];
+            var events=new Win32Native.INPUT[value.Length*2];
+            for (int i=0;i<value.Length;i++)
+            {
+                char ch=value[i];
+                bool enter=ch=='\n', tab=ch=='\t';
+                if ((Char.IsControl(ch) && !enter && !tab) ||
+                    (Char.IsHighSurrogate(ch) && (i+1>=value.Length || !Char.IsLowSurrogate(value[i+1]))) ||
+                    (Char.IsLowSurrogate(ch) && (i==0 || !Char.IsHighSurrogate(value[i-1]))))
+                    return new Win32Native.INPUT[0];
+                var evt=new Win32Native.INPUT {type=Win32Native.INPUT_KEYBOARD};
+                if (enter || tab) evt.U.ki.wVk=(ushort)(enter?13:9);
+                else { evt.U.ki.dwFlags=0x0004;evt.U.ki.wScan=ch; }
+                events[i*2]=evt;
+                evt.U.ki.dwFlags|=Win32Native.KEYEVENTF_KEYUP;
+                events[i*2+1]=evt;
+            }
+            return events;
         }
 
         static void DoKey(ushort vk, bool up)

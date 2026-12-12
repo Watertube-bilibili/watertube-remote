@@ -27,6 +27,11 @@ namespace WaterTubeDesktop
         readonly string folder;
 
         public IncomingFiles(string directory) { folder=directory; }
+        public void Cancel(string id)
+        {
+            Transfer item;
+            if (pending.TryGetValue(id,out item)) { pending.Remove(id); item.Abort(); }
+        }
         public void CancelAll()
         {
             foreach (var transfer in pending.Values) transfer.Abort();

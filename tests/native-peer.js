@@ -133,3 +133,240 @@ test('native and fragmented frame formats, authorization boundary, acknowledgeme
   await deliver(oversized);
   assert.ok(peer.closed);
 });
+
+test('manual approval reports bounded monitor dimensions without changing screen indexes', async t => {
+  const screen = { width: 1920, height: 1080, primary: true };
+  const extra = { ...screen, primary: 'yes', hostname: 'unexpected' };
+  const normal = { ...screen, primary: false };
+  for (const [list, expected] of [
+    [null, []], [[screen, extra], [screen, normal]],
+    [[screen, { width: -1, height: 90 }, extra], [screen]],
+    [Array(25).fill(screen), Array(16).fill(screen)]
+  ]) {
+    let result;
+    const peer = await start(t, { onApproved: value => { result = value; } });
+    peer.frames.open();
+    peer.control.open();
+    await meta(peer, { type: 'approved', control: false, files: true, monitors: list });
+    assert.deepEqual(result, { control: false, files: true, monitors: expected });
+  }
+});
+
+test('text requires consent, printable Unicode and at most 500 UTF-16 units', async t => {
+  const peer = await start(t);
+  peer.frames.open();
+  peer.control.open();
+  const text = value => peer.sendInput({ type: 'text', text: value });
+  assert.equal(text('hello'), false);
+  await meta(peer, { type: 'approved', control: true });
+  for (const invalid of ['', null, 'x\r', '\0', 'a\u009d', '\ud800', '😀'.repeat(251)]) assert.equal(text(invalid), false);
+  assert.equal(text('中文\t😀\n'), true);
+  assert.equal(text('😀'.repeat(250)), true);
+  peer.setViewOnly(true);
+  assert.equal(text('hello'), false);
+});
+
+function fileReply(peer, payload, id = sessionId) {
+  const data = Buffer.from(JSON.stringify({ type: 'native-bulk', sessionId: id, payload }));
+  peer.control.onmessage({ data });
+  return peer.metaQueue;
+}
+
+test('file transfer requires distinct permission and a matching save receipt', async t => {
+  const replies = [];
+  const peer = await start(t, { onFileReply: msg => replies.push(msg) });
+  peer.frames.open();
+  peer.control.open();
+  const bytes = Buffer.alloc(72000, 191);
+  const file = new File([bytes], '测试.txt');
+  await assert.rejects(peer.sendFile(file), /不允许/);
+  await meta(peer, { type: 'approved', control: true, files: true });
+  await assert.rejects(peer.sendFile(new File([], '../invalid.txt')), /文件名/);
+  await assert.rejects(peer.sendFile({ size: 1024 ** 3 + 1 }), /1 GB/);
+  const progress = [];
+  const result = peer.sendFile(file, (offset, size) => {
+    progress.push(offset);
+    if (offset === size) {
+      const { transferId } = JSON.parse(peer.control.sent.at(-1)).payload;
+      const receipt = { type: 'file-saved', transferId, name: file.name };
+      fileReply(peer, receipt, 'stale');
+      fileReply(peer, { type: 'file-error', transferId: 'stale' });
+      fileReply(peer, receipt);
+    }
+  });
+  await assert.rejects(peer.sendFile(file), /上一个/);
+  assert.deepEqual(await result, replies[0]);
+  assert.equal(replies.length, 1);
+  assert.deepEqual(progress, [32768, 65536, bytes.length]);
+  const packets = peer.control.sent.slice(1).map(b => JSON.parse(b));
+  for (const [i, packet] of packets.entries()) {
+    assert.equal(packet.type, 'native-bulk');
+    assert.equal(packet.payload.type, 'file-chunk');
+    assert.match(packet.payload.transferId, /^[a-f0-9]{32}$/);
+    assert.equal(packet.payload.transferId, replies[0].transferId);
+    assert.equal(packet.payload.offset, i * 32768);
+    assert.equal(packet.payload.done, i === 2);
+  }
+  assert.deepEqual(Buffer.concat(packets.map(p => Buffer.from(p.payload.dataBase64, 'base64'))), bytes);
+  await assert.rejects(peer.sendFile(new File([], 'empty.txt'), () => {
+    const { transferId, done, dataBase64 } = JSON.parse(peer.control.sent.at(-1)).payload;
+    assert.equal(done, true);
+    assert.equal(dataBase64, '');
+    fileReply(peer, { type: 'file-error', transferId });
+  }), /未能保存/);
+});
+
+test('file send stops on permission change, queue pressure and disconnect', async t => {
+  const file = new File([Buffer.alloc(40000)], 'test.txt');
+  for (const permissions of [{ control: false, files: true }, { control: true, files: 'true' }, { control: true }]) {
+    const denied = await start(t);
+    denied.frames.open();
+    denied.control.open();
+    await meta(denied, { type: 'approved', ...permissions });
+    await assert.rejects(denied.sendFile(file), /不允许/);
+  }
+  const peer = await start(t);
+  peer.frames.open();
+  peer.control.open();
+  await meta(peer, { type: 'approved', control: true, files: true });
+  await assert.rejects(peer.sendFile(file, () => peer.setViewOnly(true)), /取消/);
+  assert.deepEqual(peer.control.sent.slice(1).map(b => JSON.parse(b).payload.type),
+    ['file-chunk', 'file-cancel', 'releaseAll']);
+  await assert.rejects(peer.sendFile(file), /不允许/);
+  peer.setViewOnly(false);
+  peer.control.bufferedAmount = 300000;
+  const pending = peer.sendFile(file);
+  peer.close();
+  await assert.rejects(pending, /已断开/);
+  assert.equal(peer.control.sent.length, 4);
+});
+
+// Synthetic event target only. No browser, keyboard, desktop or OS pointer.
+function surface() {
+  const listeners = {};
+  const captures = new Set();
+  const canvas = {
+    width: 1600, height: 900, style: {}, focus() {},
+    addEventListener(name, fn) { listeners[name] = fn; },
+    setPointerCapture(id) { captures.add(id); },
+    hasPointerCapture(id) { return captures.has(id); },
+    releasePointerCapture(id) { captures.delete(id); }
+  };
+  const stage = { getBoundingClientRect: () => ({ width: 400, height: 400, left: 0, top: 0 }) };
+  const packets = [];
+  const touch = new WaterTubeTouch({ canvas, stage, isViewOnly: () => !!canvas.locked, onInput: m => packets.push(m) });
+  function fire(type, id, x, y, timeStamp = 0, props = {}) {
+    listeners[type]({ pointerId: id, pointerType: 'touch', clientX: x, clientY: y, timeStamp,
+      preventDefault() {}, ...props });
+    if (type === 'pointerup') captures.delete(id);
+  }
+  return { canvas, touch, packets, fire, captures };
+}
+
+test('direct taps, hold, drag, letterboxing, physical mouse and lost capture', () => {
+  const { fire, packets, captures } = surface();
+  fire('pointerdown', 1, 50, 10);
+  fire('pointerup', 1, 50, 10);
+  assert.equal(packets.length, 0);
+  fire('pointerdown', 1, 100, 200);
+  fire('pointerup', 1, 100, 200, 100);
+  fire('pointerdown', 1, 100, 200);
+  fire('pointerup', 1, 100, 200, 600);
+  assert.deepEqual(packets.splice(0), ['left', 'right'].map(button =>
+    ({ type: 'mouse', button, action: 'click', x: 0.25, y: 0.5 })));
+  fire('pointerdown', 1, 200, 200);
+  fire('pointermove', 1, 310, 200, 400);
+  fire('blur');
+  fire('pointerup', 1, 310, 200, 600);
+  assert.equal(captures.size, 0);
+  assert.deepEqual(packets.splice(0).map(m => m.action || m.type), ['down', 'move', 'releaseAll']);
+  const mouse = { pointerType: 'mouse', button: 2 };
+  fire('pointerdown', 7, 100, 200, 0, mouse);
+  fire('pointerup', 7, 450, 200, 20, mouse);
+  assert.deepEqual(packets.splice(0).map(m => [m.action, m.button, m.x]), [['down', 'right', 0.25], ['up', 'right', 1]]);
+  fire('pointerdown', 7, 200, 200, 0, mouse);
+  fire('lostpointercapture', 7);
+  assert.equal(packets.at(-1).type, 'releaseAll');
+});
+
+test('two-finger tap, scrolling and pinch zoom are mutually exclusive', () => {
+  const { fire, packets, touch } = surface();
+  const start = () => { fire('pointerdown', 1, 150, 200); fire('pointerdown', 2, 250, 200); };
+  const end = () => { fire('pointerup', 1, 150, 200, 150); fire('pointerup', 2, 250, 200, 180); };
+  start(); end();
+  assert.deepEqual(packets.splice(0), [{ type: 'mouse', x: 0.5, y: 0.5, button: 'right', action: 'click' }]);
+  start();
+  fire('pointermove', 1, 150, 230, 20);
+  fire('pointermove', 2, 250, 230, 40);
+  end();
+  assert.deepEqual(packets.map(m => m.type), ['move', 'wheel']);
+  assert.equal(packets.at(-1).dy, 120);
+  packets.length = 0;
+  start();
+  fire('pointermove', 1, 100, 200, 20);
+  fire('pointermove', 2, 300, 200, 40);
+  end();
+  assert.equal(touch.scale, 2);
+  assert.equal(packets.length, 0);
+  fire('pointerdown', 3, 100, 200);
+  fire('pointerup', 3, 100, 200);
+  assert.equal(packets.at(-1).x, 0.375);
+  touch.reset();
+  assert.equal(touch.scale, 1);
+});
+
+test('parallel swipes coalesce in one animation frame and never outlive a reset', t => {
+  const frames = [];
+  const previous = globalThis.requestAnimationFrame;
+  t.after(() => {
+    if (previous) globalThis.requestAnimationFrame = previous;
+    else delete globalThis.requestAnimationFrame;
+  });
+  globalThis.requestAnimationFrame = fn => frames.push(fn);
+  const { fire, packets, touch } = surface();
+  fire('pointerdown', 1, 200, 130);
+  fire('pointerdown', 2, 200, 230);
+  fire('pointermove', 1, 200, 160);
+  fire('pointermove', 2, 200, 260);
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(touch.scale, 1);
+  assert.equal(packets.at(-1).dy, 120);
+  fire('pointermove', 1, 200, 220);
+  fire('pointermove', 2, 200, 320);
+  touch.reset();
+  frames.shift()();
+  assert.deepEqual(packets.map(m => m.type), ['move', 'wheel']);
+});
+
+test('trackpad moves relative to the last position; pause, reset and view-only never click', () => {
+  const { canvas, fire, packets, touch } = surface();
+  touch.setMode('trackpad');
+  fire('pointerdown', 1, 20, 200);
+  fire('pointermove', 1, 120, 200, 40);
+  fire('pointerup', 1, 120, 200, 50);
+  fire('pointerdown', 2, 10, 200);
+  fire('pointerup', 2, 10, 200, 50);
+  assert.deepEqual(packets.splice(0).map(p => [p.type, p.x]), [['move', 0.75], ['mouse', 0.75]]);
+  fire('pointerdown', 1, 100, 200);
+  fire('pointermove', 1, 120, 200, 400);
+  fire('pointerup', 1, 120, 200, 500);
+  assert.deepEqual(packets.splice(0).map(p => p.action || p.type), ['down', 'move', 'up']);
+  fire('pointerdown', 2, 100, 200);
+  touch.release();
+  fire('pointerup', 2, 100, 200, 500);
+  canvas.locked = true;
+  fire('pointerdown', 1, 100, 200);
+  canvas.locked = false;
+  fire('pointerup', 1, 100, 200);
+  canvas.locked = true;
+  fire('pointerdown', 1, 100, 200);
+  fire('pointerdown', 2, 300, 200);
+  fire('pointermove', 2, 380, 200);
+  assert.ok(touch.scale > 1);
+  touch.reset();
+  canvas.locked = false;
+  fire('pointerup', 1, 100, 200);
+  fire('pointerup', 2, 380, 200);
+  assert.equal(packets.length, 0);
+});

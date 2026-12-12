@@ -114,6 +114,32 @@ namespace WaterTubeDesktop
                         "Unexpected JPEG dimensions for " + step.Quality);
             }
             Require(Volatile.Read(ref produced) == 3 && viewer.TestFrameCount == 3, "Dropped or duplicated frame");
+            Require(caller.LocalCommand("stats").Contains("unlimited"),"Console has stale quality");
+            Require(caller.LocalCommand("quality 540p").Contains("540p"),"Quality command failed");
+            PumpUntil(()=>owner.host.QualityPreset=="540p","Quality command not applied");
+            caller.LocalCommand("fps 45");
+            PumpUntil(()=>owner.host.TargetFps==45,"Custom frame rate not applied");
+            Require(caller.LocalCommand("view off").Contains("仅允许查看"),"Console overrode view-only");
+            Require(caller.LocalCommand("zoom 150").Contains("150%"),"Zoom command failed");
+            caller.LocalCommand("fit");
+            Require(caller.LocalCommand("screen 99").Contains("范围"),"Invalid screen was accepted");
+            Require(caller.LocalCommand("unknown").Contains("找不到"),"Unknown command accepted");
+            Require(caller.LocalCommand("devices")!=null && caller.LocalCommand("help").Contains("status"),"Local command list failed");
+            owner.ToggleSharingPause();
+            Require(request.Paused && owner.pass.Text=="已暂停","Privacy pause failed");
+            Interlocked.Exchange(ref permit,1);
+            PumpUntil(()=>viewer.TestFrameWidth==960 && viewer.TestFrameCount>3,"No paused frame");
+            int previous=owner.host.TargetFps;
+            owner.Receive(request,new Packet {{"type","native-input"},{"payload",new Packet{{"type","stream-config"},{"fps",55}}}});
+            Require(owner.host.TargetFps==previous,"Input applied while paused");
+            owner.ToggleSharingPause();
+            Require(!request.Paused,"Resume failed");
+            caller.LocalCommand("quality native");
+            PumpUntil(()=>owner.host.QualityPreset=="native","Session did not resume");
+            Interlocked.Exchange(ref permit,1);
+            PumpUntil(()=>viewer.TestFrameWidth==1600,"No resumed screen");
+            Console.WriteLine("[native-consent] privacy pause, blocked input, placeholder and resumed frame passed");
+            Console.WriteLine("[native-consent] console statistics, FPS, quality, monitor bounds and view-only enforcement passed");
             viewer.Close();
             PumpUntil(() => !owner.Busy && !caller.Busy, "Viewer close did not disconnect both peers");
             Require(viewer.IsDisposed && request.Closed && client.Closed && !request.Peer.IsOpen &&
