@@ -1,11 +1,11 @@
 {
-  "name": "WaterTube Remote",
-  "short_name": "WaterTube",
-  "description": "Ultra-compact WebRTC P2P remote PC controller",
+  "name": "水管远控 · WaterTube",
+  "short_name": "水管远控",
+  "description": "通过 WebRTC 连接已授权的 Windows 电脑。",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#eef4ff",
-  "theme_color": "#eef4ff",
+  "background_color": "#f3f6fb",
+  "theme_color": "#225fea",
   "icons": [
     {
       "src": "./icon.svg",
