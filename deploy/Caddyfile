@@ -1,0 +1,11 @@
+{
+    admin off
+}
+
+{$DOMAIN} {
+    @signal path /ws /api/info
+    handle @signal {
+        reverse_proxy 127.0.0.1:{$PORT}
+    }
+    respond 404
+}

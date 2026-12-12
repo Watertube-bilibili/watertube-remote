@@ -1,217 +1,122 @@
-const fs = require('fs');
-const path = require('path');
-const { execFileSync } = require('child_process');
+'use strict';
 
-const root = path.resolve(__dirname, '..');
-const appVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version || '1.1.0';
-const distDir = path.join(root, 'dist');
-const nativeDir = path.join(root, 'native');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { root, nativeDir, icoFile, compile, ensureDesktop } = require('./build-native');
+const { stagePeerRuntime } = require('./peer-runtime');
+const pkg = require('../package.json');
 
-// 1. Ensure native binaries & icon.ico are built
-execFileSync(process.execPath, [path.join(__dirname, 'build-native.js')], { stdio: 'inherit' });
+const dist = path.join(root, 'dist');
+const winZip = 'WaterTube-Remote-Win64-Portable.zip';
+const setup = 'WaterTube-Remote-Win64-Setup.exe';
+const serverZip = 'WaterTube-Server-Standalone.zip';
+const webZip = 'WaterTube-Remote-Web.zip';
 
-const cscPaths = [
-  'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe',
-  'C:\\Windows\\Microsoft.NET\\Framework\\v4.0.30319\\csc.exe'
-];
-const csc = cscPaths.find((p) => fs.existsSync(p));
-if (!csc) throw new Error('csc.exe not found');
-
-fs.mkdirSync(distDir, { recursive: true });
-const stageWin = path.join(distDir, '_stage_win');
-const stageWin7 = path.join(distDir, '_stage_win7');
-const stageSrv = path.join(distDir, '_stage_srv');
-const stageMac = path.join(distDir, '_stage_mac');
-const stageLin = path.join(distDir, '_stage_lin');
-
-for (const d of [stageWin, stageWin7, stageSrv, stageMac, stageLin]) {
-  fs.rmSync(d, { recursive: true, force: true });
-  fs.mkdirSync(d, { recursive: true });
+function zipFolder(src, output) {
+  // Windows bsdtar writes forward slashes, so Linux can unpack deploy/ directly.
+  execFileSync('tar.exe', ['-a', '-cf', output, '-C', src, ...fs.readdirSync(src)], {
+    stdio: 'inherit', windowsHide: true
+  });
 }
 
-function copyRec(srcRel, destRoot) {
-  const src = path.join(root, srcRel);
-  const dst = path.join(destRoot, srcRel);
-  if (!fs.existsSync(src)) return;
-  const st = fs.statSync(src);
-  if (st.isDirectory()) {
-    fs.mkdirSync(dst, { recursive: true });
-    for (const item of fs.readdirSync(src)) {
-      copyRec(path.join(srcRel, item), destRoot);
+function copy(src, dest) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(src, dest);
+}
+
+function stageWeb(dest) {
+  for (const item of ['index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/native-peer.js']) {
+    copy(path.join(root, 'public', item), path.join(dest, item));
+  }
+  copy(path.join(root, 'icon.svg'), path.join(dest, 'icon.svg'));
+}
+
+function stageServer(dest) {
+  for (const item of [
+    'server/signaling-server.js', 'server/ice-servers.js', 'server/tiny-ws.js',
+    'deploy/install-server.sh', 'deploy/install-nat.sh', 'deploy/SETUP.md', 'deploy/compose.yaml', 'deploy/Caddyfile',
+    'README.md', 'DESIGN.md', 'PRODUCT.md', 'icon.svg'
+  ]) {
+    copy(path.join(root, item), path.join(dest, item));
+  }
+  stageWeb(path.join(dest, 'public'));
+  const serverCommand = 'node server/signaling-server.js';
+  fs.writeFileSync(path.join(dest, 'package.json'), JSON.stringify({
+    name: 'watertube-server', version: pkg.version, private: true,
+    scripts: { start: serverCommand, server: serverCommand }, engines: pkg.engines
+  }, null, 2) + '\n');
+  fs.writeFileSync(path.join(dest, 'start.sh'),
+    '#!/bin/sh\nset -eu\ncd "$(dirname "$0")"\nexec node server/signaling-server.js\n');
+}
+
+function packageWindows(stage) {
+  const payload = path.join(stage, 'portable');
+  const desktop = ensureDesktop(true);
+  // A clean stage prevents developer settings, downloads and credentials leaking into release builds.
+  copy(desktop, path.join(payload, 'WaterTubeRemote.exe'));
+  copy(icoFile, path.join(payload, 'assets', 'icon.ico'));
+  for (const item of ['README.md', 'DESIGN.md', 'PRODUCT.md', 'deploy/SETUP.md', 'icon.svg']) {
+    copy(path.join(root, item), path.join(payload, item));
+  }
+  stagePeerRuntime(payload);
+  zipFolder(payload, path.join(stage, winZip));
+
+  const manifest = path.join(stage, 'installed-files.txt');
+  const files = fs.readdirSync(payload, { recursive: true })
+    .filter(item => fs.statSync(path.join(payload, item)).isFile());
+  fs.writeFileSync(manifest, files.join('\n') + '\n');
+  const installerSource = [path.join(nativeDir, 'SetupInstaller.cs')];
+  const commonFlags = [
+    '/target:winexe', '/win32icon:' + icoFile,
+    '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', '/r:Microsoft.CSharp.dll'
+  ];
+  // Keep uninstall separate from the portable payload, with an exact list of owned files.
+  const remover = path.join(stage, 'Uninstall.exe');
+  compile(remover, installerSource, [
+    ...commonFlags, '/main:WaterTubeSetup.Uninstaller', '/resource:' + manifest + ',InstalledFiles'
+  ]);
+  compile(path.join(stage, setup), installerSource, [
+    ...commonFlags, '/main:WaterTubeSetup.Program',
+    '/resource:' + path.join(stage, winZip) + ',Payload.zip', '/resource:' + remover + ',Uninstall.exe'
+  ]);
+}
+
+function buildAll() {
+  fs.mkdirSync(dist, { recursive: true });
+  const stage = fs.mkdtempSync(path.join(dist, '.package-'));
+  try {
+    packageWindows(stage);
+    const server = path.join(stage, 'server');
+    stageServer(server);
+    zipFolder(server, path.join(stage, serverZip));
+    const web = path.join(stage, 'web');
+    stageWeb(web);
+    zipFolder(web, path.join(stage, webZip));
+
+    const sums = [];
+    for (const name of [setup, winZip, webZip, serverZip]) {
+      const file = path.join(stage, name);
+      sums.push(createHash('sha256').update(fs.readFileSync(file)).digest('hex') + '  ' + name);
+      copy(file, path.join(dist, name));
+      console.log('[pack] ' + name + ' (' + (fs.statSync(file).size / 1024).toFixed(1) + ' KB)');
     }
-  } else {
-    fs.mkdirSync(path.dirname(dst), { recursive: true });
-    fs.copyFileSync(src, dst);
+    fs.writeFileSync(path.join(dist, 'SHA256SUMS.txt'), sums.join('\n') + '\n');
+  } finally {
+    const resolved = fs.realpathSync(stage);
+    if (path.dirname(resolved) === fs.realpathSync(dist) && path.basename(resolved).startsWith('.package-')) {
+      fs.rmSync(resolved, { recursive: true, force: true });
+    }
   }
 }
 
-function zipFolder(srcDir, outZip) {
-  if (fs.existsSync(outZip)) fs.unlinkSync(outZip);
-  const ps = `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('${srcDir.replace(/'/g, "''")}', '${outZip.replace(/'/g, "''")}', [System.IO.Compression.CompressionLevel]::Optimal, $false)`;
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'inherit' });
-}
-
-// 2. Compile pure native WaterTubeDesktop.cs (zero WebView / zero 127.0.0.1 / zero Node.js)
-const icoPath = path.join(root, 'assets', 'icon.ico');
-const desktopSrc = path.join(nativeDir, 'WaterTubeDesktop.cs');
-function compileDesktop(outExe, platform) {
-  execFileSync(
-    csc,
-    [
-      '/nologo',
-      '/optimize+',
-      `/platform:${platform}`,
-      '/target:winexe',
-      `/win32icon:${icoPath}`,
-      '/r:System.dll',
-      '/r:System.Core.dll',
-      '/r:System.Drawing.dll',
-      '/r:System.Windows.Forms.dll',
-      '/r:System.Web.Extensions.dll',
-      `/out:${outExe}`,
-      desktopSrc
-    ],
-    { stdio: 'inherit' }
-  );
-}
-compileDesktop(path.join(stageWin, 'WaterTubeRemote.exe'), 'x64');
-compileDesktop(path.join(stageWin7, 'WaterTubeRemote.exe'), 'anycpu');
-
-// 3. Win64 & Win7 Pure Native Portable + Standalone Signaling Server
-for (const item of ['assets', 'icon.svg', 'README.md']) {
-  copyRec(item, stageWin);
-  copyRec(item, stageWin7);
-}
-
-for (const item of ['server', 'public', 'deploy', 'package.json', 'icon.svg', 'README.md']) {
-  copyRec(item, stageSrv);
-}
-
-const winZip = path.join(distDir, 'WaterTube-Remote-Win64-Portable.zip');
-const win7Zip = path.join(distDir, 'WaterTube-Remote-Win7-Portable.zip');
-const srvZip = path.join(distDir, 'WaterTube-Server-Standalone.zip');
-zipFolder(stageWin, winZip);
-zipFolder(stageWin7, win7Zip);
-zipFolder(stageSrv, srvZip);
-
-// 4. macOS Portable App Bundle (.app inside zip; auto-compiles swift helper on first launch)
-const macApp = path.join(stageMac, 'WaterTube Remote.app');
-const macAppRes = path.join(macApp, 'Contents', 'Resources', 'app');
-fs.mkdirSync(path.join(macApp, 'Contents', 'MacOS'), { recursive: true });
-fs.mkdirSync(macAppRes, { recursive: true });
-fs.writeFileSync(
-  path.join(macApp, 'Contents', 'Info.plist'),
-  `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleName</key><string>WaterTube Remote</string>
-  <key>CFBundleDisplayName</key><string>WaterTube Remote</string>
-  <key>CFBundleIdentifier</key><string>com.watertube.remote</string>
-  <key>CFBundleVersion</key><string>${appVersion}</string>
-  <key>CFBundleShortVersionString</key><string>${appVersion}</string>
-  <key>CFBundleExecutable</key><string>WaterTubeRemote</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>12.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict>
-</plist>\n`
-);
-fs.writeFileSync(
-  path.join(macApp, 'Contents', 'MacOS', 'WaterTubeRemote'),
-  `#!/usr/bin/env bash
-set -euo pipefail
-CONTENTS_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_DIR="\${CONTENTS_DIR}/Resources/app"
-export PATH="/opt/homebrew/bin:/usr/local/bin:\${PATH}"
-if ! command -v node >/dev/null 2>&1; then
-  osascript -e 'display dialog "WaterTube Remote requires Node.js >= 20 (brew install node)." buttons {"OK"}'
-  exit 1
-fi
-mkdir -p "\${APP_DIR}/native"
-if [[ ! -x "\${APP_DIR}/native/WaterTubeHostMac" ]] && command -v swiftc >/dev/null 2>&1; then
-  swiftc -O "\${APP_DIR}/macos/WaterTubeHostMac.swift" -o "\${APP_DIR}/native/WaterTubeHostMac" || true
-fi
-PORT="\${PORT:-8787}"
-cd "\${APP_DIR}"
-node server/signaling-server.js >/tmp/watertube-remote.log 2>&1 &
-SRV_PID=$!
-trap 'kill $SRV_PID 2>/dev/null || true' EXIT
-sleep 1
-URL="http://127.0.0.1:\${PORT}/?mode=desktop"
-if [[ -d "/Applications/Google Chrome.app" ]]; then
-  open -W -n -a "Google Chrome" --args "--app=\${URL}" "--window-size=1260,820"
-elif [[ -d "/Applications/Microsoft Edge.app" ]]; then
-  open -W -n -a "Microsoft Edge" --args "--app=\${URL}" "--window-size=1260,820"
-else
-  open "\${URL}"
-  wait $SRV_PID
-fi\n`
-);
-for (const item of ['server', 'public', 'macos', 'package.json', 'icon.svg', 'README.md']) {
-  copyRec(item, macAppRes);
-}
-const macZip = path.join(distDir, 'WaterTube-Remote-macOS-Portable.zip');
-zipFolder(stageMac, macZip);
-
-// 5. Linux Portable Zip
-const linRoot = path.join(stageLin, 'watertube-remote');
-fs.mkdirSync(linRoot, { recursive: true });
-for (const item of ['server', 'public', 'deploy', 'package.json', 'icon.svg', 'README.md']) {
-  copyRec(item, linRoot);
-}
-fs.writeFileSync(
-  path.join(linRoot, 'start.sh'),
-  `#!/usr/bin/env bash
-set -euo pipefail
-DIR="$(cd "$(dirname "$0")" && pwd)"
-PORT="\${PORT:-8787}"
-cd "$DIR"
-node server/signaling-server.js &
-SRV_PID=$!
-trap 'kill $SRV_PID 2>/dev/null || true' EXIT
-sleep 1
-if command -v xdg-open >/dev/null 2>&1; then
-  xdg-open "http://127.0.0.1:\${PORT}/?mode=desktop" >/dev/null 2>&1 || true
-fi
-wait $SRV_PID\n`
-);
-const linZip = path.join(distDir, 'WaterTube-Remote-Linux-Portable.zip');
-zipFolder(stageLin, linZip);
-
-// 6. Compile SetupInstaller.exe embedding Portable.zip (Win64 + Win7 SP1+)
-const setupExe = path.join(distDir, 'WaterTube-Remote-Win64-Setup.exe');
-const setupWin7Exe = path.join(distDir, 'WaterTube-Remote-Win7-Setup.exe');
-function compileSetup(outExe, payloadZip, platform) {
-  execFileSync(
-    csc,
-    [
-      '/nologo',
-      '/optimize+',
-      `/platform:${platform}`,
-      '/target:winexe',
-      `/win32icon:${icoPath}`,
-      '/r:System.dll',
-      '/r:System.Drawing.dll',
-      '/r:System.Windows.Forms.dll',
-      '/r:System.IO.Compression.dll',
-      '/r:System.IO.Compression.FileSystem.dll',
-      '/r:Microsoft.CSharp.dll',
-      `/resource:${payloadZip},Payload.zip`,
-      `/out:${outExe}`,
-      path.join(nativeDir, 'SetupInstaller.cs')
-    ],
-    { stdio: 'inherit' }
-  );
-}
-compileSetup(setupExe, winZip, 'x64');
-compileSetup(setupWin7Exe, win7Zip, 'anycpu');
-
-for (const d of [stageWin, stageWin7, stageSrv, stageMac, stageLin]) {
-  fs.rmSync(d, { recursive: true, force: true });
-}
-
-for (const f of [setupExe, setupWin7Exe, winZip, win7Zip, macZip, linZip, srvZip]) {
-  const s = fs.statSync(f);
-  console.log(`[pack] ${path.basename(f)}: ${(s.size / 1024).toFixed(1)} KB`);
+if (process.argv[2] === '--stage-server' || process.argv[2] === '--stage-web') {
+  if (!process.argv[3]) throw new Error('Provide a destination for staging');
+  const target = path.resolve(process.argv[3]);
+  if (fs.existsSync(target)) throw new Error('Staging directory must be new');
+  if (process.argv[2] === '--stage-web') stageWeb(target);
+  else stageServer(target);
+} else {
+  buildAll();
 }

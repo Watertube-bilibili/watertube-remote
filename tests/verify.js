@@ -1,11 +1,9 @@
 const assert = require('assert');
 const fs = require('fs');
-const net = require('net');
+const { execFileSync } = require('child_process');
 const path = require('path');
 const http = require('http');
-const { HostBridge, buildWolPacket } = require('../server/host-bridge');
 const { createSignalingServer } = require('../server/signaling-server');
-const { AutoUpdater } = require('../server/updater');
 
 function httpRequest(url, method = 'GET', jsonBody = null) {
   return new Promise((resolve, reject) => {
@@ -62,30 +60,19 @@ function connectWs(url) {
   const root = path.resolve(__dirname, '..');
   console.log(`1. Checking built artifacts & native bridge (${process.platform})...`);
   if (process.platform === 'win32') {
-    assert(fs.existsSync(path.join(root, 'native', 'WaterTubeHost.exe')), 'WaterTubeHost.exe missing');
-    assert(fs.existsSync(path.join(root, 'assets', 'icon.ico')), 'assets/icon.ico missing');
+    execFileSync(path.join(root, 'native', 'WaterTubeRemote.exe'), ['--self-test'], { windowsHide: true });
+    assert(fs.existsSync(path.join(root, 'native', 'datachannel.dll')));
+    assert(fs.existsSync(path.join(root, 'native', 'assets', 'icon.ico')), 'assets/icon.ico missing');
   }
   assert(
     fs.existsSync(path.join(root, 'public', 'icon.svg')) || fs.existsSync(path.join(root, 'icon.svg')),
     'icon.svg missing'
   );
 
-  const bridge = new HostBridge({ rootDir: root });
-  const monitors = await bridge.getMonitors();
-  assert(Array.isArray(monitors) && monitors.length >= 1, 'Expected at least 1 monitor');
-  assert(typeof monitors[0].width === 'number' && monitors[0].width > 0, 'Monitor width invalid');
-  console.log(`   OK: Detected ${monitors.length} monitor(s), primary=${monitors[0].width}x${monitors[0].height}`);
+  const monitors = [{ index: 0, width: 1280, height: 720, primary: true }];
 
-  console.log('2. Checking Wake-on-LAN 102-byte magic packet...');
-  const wol = buildWolPacket('AA:BB:CC:11:22:33');
-  assert.strictEqual(wol.length, 102, 'WOL packet must be 102 bytes');
-  for (let i = 0; i < 6; i++) assert.strictEqual(wol[i], 0xff);
-  assert.strictEqual(wol.subarray(6, 12).toString('hex'), 'aabbcc112233');
-  assert.strictEqual(wol.subarray(96, 102).toString('hex'), 'aabbcc112233');
-  console.log('   OK: WOL magic packet verified.');
-
-  console.log('3. Starting zero-dependency signaling server (token-protected)...');
-  const srv = createSignalingServer({ port: 0, token: 'wt-secret-token', rootDir: root, hostBridge: bridge });
+  console.log('2. Starting zero-dependency signaling server (token-protected)...');
+  const srv = createSignalingServer({ port: 0, token: 'wt-secret-token', rootDir: root, allowLegacyFrames: true });
   const info = await srv.start(false);
   const baseUrl = `http://127.0.0.1:${info.port}`;
 
@@ -105,7 +92,7 @@ function connectWs(url) {
     assert.strictEqual(apiJson.tokenRequired, true);
     console.log('   OK: HTTP static UI, tooltip copy, icon.svg, and /api/info verified.');
 
-    console.log('4. Verifying WebSocket token enforcement + Host/Controller pairing & SDP relay...');
+    console.log('3. Verifying WebSocket token enforcement + Host/Controller pairing & SDP relay...');
     const badWs = await connectWs(`ws://127.0.0.1:${info.port}/ws?token=wrong`);
     const badWelcome = await badWs.nextMsg();
     assert.strictEqual(badWelcome.authenticated, false);
@@ -146,97 +133,7 @@ function connectWs(url) {
     ctrlWs.close();
     console.log('   OK: WebSocket token auth, passcode pairing, and SDP relay verified.');
 
-    console.log('5. Verifying TCP port-forwarding HostBridge primitives...');
-    const echoServer = net.createServer((s) => s.pipe(s));
-    await new Promise((r) => echoServer.listen(0, '127.0.0.1', r));
-    const echoPort = echoServer.address().port;
-
-    const received = await new Promise((resolve, reject) => {
-      const chunks = [];
-      bridge.openTargetTcp(
-        'test-conn-1',
-        '127.0.0.1',
-        echoPort,
-        (cid, buf) => {
-          chunks.push(buf.toString('utf8'));
-          if (chunks.join('') === 'WATERTUBE_OK') {
-            bridge.closeTargetTcp(cid);
-            resolve(chunks.join(''));
-          }
-        },
-        (cid, err) => {
-          if (err) reject(new Error(err));
-        }
-      );
-      setTimeout(() => bridge.writeTargetTcp('test-conn-1', Buffer.from('WATERTUBE_OK')), 50);
-    });
-    assert.strictEqual(received, 'WATERTUBE_OK');
-    echoServer.close();
-    console.log('   OK: TCP port-tunnel forwarding verified.');
-
-    console.log('6. Verifying Auto-Updater (mock release feed, SHA-256 download & active-session guard)...');
-    const mockPayload = Buffer.from('MZ-WATERTUBE-MOCK-SETUP-BINARY-999');
-    const mockServer = http.createServer((req, res) => {
-      if (req.url === '/releases/latest') {
-        const port = mockServer.address().port;
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            tag_name: 'v9.9.9',
-            html_url: 'https://github.com/Watertube-bilibili/watertube-remote/releases/tag/v9.9.9',
-            body: 'Mock v9.9.9 update for automated test',
-            assets: [
-              {
-                name: 'WaterTube-Remote-Win64-Setup.exe',
-                size: mockPayload.length,
-                browser_download_url: `http://127.0.0.1:${port}/dl/WaterTube-Remote-Win64-Setup.exe`
-              }
-            ]
-          })
-        );
-        return;
-      }
-      if (req.url === '/dl/WaterTube-Remote-Win64-Setup.exe') {
-        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(mockPayload.length) });
-        res.end(mockPayload);
-        return;
-      }
-      res.writeHead(404);
-      res.end('Not found');
-    });
-    await new Promise((r) => mockServer.listen(0, '127.0.0.1', r));
-    const mockFeedUrl = `http://127.0.0.1:${mockServer.address().port}/releases/latest`;
-    const tmpUpdRoot = path.join(root, 'dist', '_verify_updater_tmp');
-    fs.rmSync(tmpUpdRoot, { recursive: true, force: true });
-    fs.mkdirSync(tmpUpdRoot, { recursive: true });
-
-    const updater = new AutoUpdater({ rootDir: tmpUpdRoot, currentVersion: '1.1.0', platform: 'win32', feedUrl: mockFeedUrl });
-    const updSrv = createSignalingServer({ port: 0, rootDir: root, hostBridge: bridge, updater, autoCheckOnStart: false });
-    const updInfo = await updSrv.start(false);
-    const updBase = `http://127.0.0.1:${updInfo.port}`;
-    try {
-      const chk = JSON.parse((await httpRequest(`${updBase}/api/host/update/check`, 'POST', {})).body);
-      assert.strictEqual(chk.state, 'available');
-      assert.strictEqual(chk.latestVersion, '9.9.9');
-      assert.strictEqual(chk.assetName, 'WaterTube-Remote-Win64-Setup.exe');
-
-      const dl = JSON.parse((await httpRequest(`${updBase}/api/host/update/download`, 'POST', {})).body);
-      assert.strictEqual(dl.state, 'ready');
-      assert.strictEqual(dl.progressPct, 100);
-      assert(dl.sha256 && dl.sha256.length === 64, 'Missing SHA-256 checksum');
-      assert(fs.existsSync(dl.downloadedPath), 'Downloaded update binary missing on disk');
-
-      const blocked = await httpRequest(`${updBase}/api/host/update/apply`, 'POST', { activeSession: true });
-      assert.strictEqual(blocked.status, 409);
-      assert(JSON.parse(blocked.body).error.includes('绝不强行打断'));
-    } finally {
-      await updSrv.stop();
-      mockServer.close();
-      fs.rmSync(tmpUpdRoot, { recursive: true, force: true });
-    }
-    console.log('   OK: Auto-Updater check, download, SHA-256 & active-session guard verified.');
-
-    console.log('7. Verifying 3-Node Relay Handoff ("接力远控" A -> B -> C -> A, single-use baton & allowRelay guard)...');
+    console.log('4. Verifying 3-Node Relay Handoff ("接力远控" A -> B -> C -> A, single-use baton & allowRelay guard)...');
     const wsUrl = `ws://127.0.0.1:${info.port}/ws?token=wt-secret-token`;
     const hostR = await connectWs(wsUrl);
     await hostR.nextMsg();
@@ -325,18 +222,14 @@ function connectWs(url) {
     hostR.close(); ctrlA.close(); ctrlB.close(); ctrlC.close();
     console.log('   OK: 3-Node Relay Handoff (A -> B -> C -> A), single-use baton & allowRelay guard verified.');
 
-    console.log('8. Verifying Ultra File integration, native-win32 session relay & Win64/Win7 v1.2.0 packages...');
-    const ufRes = await httpRequest(`http://127.0.0.1:${info.port}/js/ultra-file.js`);
-    assert.strictEqual(ufRes.status, 200);
-    assert(ufRes.body.includes('ultra-file-v1'), 'ultra-file.js missing ultra-file-v1 protocol');
-
+    console.log('5. Verifying opt-in legacy relay compatibility and Windows packages...');
     const nativeHost = await connectWs(wsUrl);
     await nativeHost.nextMsg();
     nativeHost.send(JSON.stringify({
       type: 'register-host',
       deviceId: '991100881',
       passcode: '654321',
-      hostname: 'WIN7-NATIVE',
+      hostname: 'LEGACY-CLIENT',
       clientType: 'native-win32',
       allowRelay: true,
       monitors
@@ -369,24 +262,22 @@ function connectWs(url) {
     const rMeta = await nextOfType(webCtrl, 'native-meta');
     assert.strictEqual(rMeta.payload.codec, 'native-gdi-jpeg');
 
-    webCtrl.send(JSON.stringify({ type: 'native-bulk', sessionId: nAcc.sessionId, payload: { kind: 'clipboard-text', text: 'ultra-file-test' } }));
+    webCtrl.send(JSON.stringify({ type: 'native-bulk', sessionId: nAcc.sessionId, payload: { kind: 'clipboard-text', text: 'mock-bulk-test' } }));
     const rBulk = await nextOfType(nativeHost, 'native-bulk');
-    assert.strictEqual(rBulk.payload.text, 'ultra-file-test');
+    assert.strictEqual(rBulk.payload.text, 'mock-bulk-test');
 
     nativeHost.close();
     webCtrl.close();
 
     const distFiles = [
       'WaterTube-Remote-Win64-Setup.exe',
-      'WaterTube-Remote-Win7-Setup.exe',
       'WaterTube-Remote-Win64-Portable.zip',
-      'WaterTube-Remote-Win7-Portable.zip'
     ];
-    for (const f of distFiles) {
+    for (const f of process.platform === 'win32' ? distFiles : []) {
       const p = path.join(root, 'dist', f);
       assert(fs.existsSync(p) && fs.statSync(p).size > 10000, `Missing or empty package: ${f}`);
     }
-    console.log('   OK: Ultra File serving, native-win32 relay (frame/input/meta/bulk) & Win64/Win7 dist packages verified.');
+    console.log('   OK: native-win32 relay (frame/input/meta/bulk) & Win64 dist packages verified.');
   } finally {
     await srv.stop();
   }

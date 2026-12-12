@@ -1,0 +1,50 @@
+name: watertube-remote
+
+services:
+  signal:
+    image: node:22-alpine
+    restart: unless-stopped
+    network_mode: host
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    working_dir: /app
+    command: ["node", "--env-file=/run/wt/server.env", "server/signaling-server.js"]
+    volumes:
+      - ./app:/app:ro
+      - ./signal:/run/wt:ro
+    healthcheck:
+      test: ["CMD", "node", "--env-file=/run/wt/server.env", "-e", "require('net').connect(+process.env.PORT,'127.0.0.1').on('connect',()=>process.exit(0))"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+  proxy:
+    profiles: [proxy]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      DOMAIN: "${DOMAIN:?Set DOMAIN}"
+      PORT: "${PORT:-8787}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_certificates:/data
+      - caddy_config:/config
+    depends_on:
+      signal:
+        condition: service_healthy
+  turn:
+    profiles: [turn]
+    image: coturn/coturn:4-alpine
+    restart: unless-stopped
+    network_mode: host
+    user: "65534:65534"
+    command: ["-c", "/etc/coturn/turnserver.conf", "--log-file=stdout"]
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+
+volumes:
+  caddy_certificates:
+  caddy_config:

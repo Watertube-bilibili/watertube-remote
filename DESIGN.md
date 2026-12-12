@@ -1,42 +1,29 @@
-# Design System — WaterTube Remote
+# 水管远控 1.3 连接与权限设计
 
-## Aesthetic World: Disciplined Apple iOS 26/27 Liquid Glass
-User-pinned optical Liquid Glass with **strict zero-abuse restraint** and **zero green UI theme** (`icon.svg` stands alone strictly as the 32×32 brand mark).
+## 会话从哪里开始
 
-## Two-Tier Material Architecture (Anti-Abuse Separation)
-1. **Tier 1 — Clean Native Content Layer (`.surface-card`, `.inspector-sheet`)**:
-   - Crisp opaque solid surfaces (`#FFFFFF` Light / `#121A2B` Dark) on a calm architectural canvas (`#F2F5FA` / `#090E1A`), subtle `1px` hairline borders, soft neutral elevation shadows, and **zero** `backdrop-filter` or frosted fog so credentials, forms, peer lists, and switches remain razor-sharp.
-2. **Tier 2 — True Optical Liquid Glass Layer (`.lg-capsule`, `.lg-popover`, `.lg-droplet`)**:
-   - Reserved **strictly** for floating navigation & overlay controls:
-     1. Top sticky floating navigation capsule + sliding droplet tab lens (`#nav-slider`).
-     2. Remote desktop floating UU-style HUD capsule (`#hud-pill`), expandable popover (`#hud-popover`), and virtual WASD pad (`#virtual-pad`).
-     3. Floating toast droplet (`#toast-pill`).
-   - Uses low-blur crystal optical lensing (`backdrop-filter: url(#lg-refract-*) blur(1.8px–2.4px) saturate(185%) brightness(1.04)`) powered by procedurally generated convex-bevel SVG `<feDisplacementMap>` maps in `public/js/liquid-glass.js`, paired with directional Fresnel caustic bevel rims (`::before`).
+Windows 主窗口在 `native/MainWindow.cs`。`ConnectionManager.cs` 负责连接状态，`ManualPairing.cs` 处理离线交换邀请。Windows 每次最多持有一个待确认或已经连接的会话。主窗口左侧管理本机共享，右侧请求控制对方，批准和拒绝放在当前在线设备区域。界面同时用文字和图标标识共享、免密、连接中和断开。
 
-## Color Tokens
-Two themes live in `public/styles.css` via `[data-theme="pearl"]` (default Light) and `[data-theme="twilight"]` (Dark):
+- 同一私网可通过 UDP 8788 发现开启共享的设备。TCP 8789 只在共享期间接受私网连接，用于交换 WebRTC 协商数据。这个通道没有独立身份认证，宜限于可信局域网。
+- 跨网两端通过受信任的 WSS 服务交换设备信息、配对信息、SDP 和 ICE 候选。访问令牌与设备临时密码用途不同。服务端可以接触配对信息，应由可信方管理。Web 控制端不会保存访问令牌。
+- 手动配对通过 `WT1.` 加 Base64 编码的 JSON 交换 SDP 和候选地址。Base64 不提供保密性，临时密码单独传递。手动配对无需使用设备目录和信令令牌。
 
-| Token | Pearl Light (`pearl`) | Midnight Twilight (`twilight`) | Role |
-|---|---|---|---|
-| `--bg-canvas` | `#f2f5fa` | `#090e1a` | Architectural canvas |
-| `--surface-card` | `#ffffff` | `#121a2b` | Opaque Tier-1 workbench cards |
-| `--lg-capsule-fill` | `rgba(255, 255, 255, 0.58)` | `rgba(16, 25, 44, 0.56)` | Floating optical glass capsule |
-| `--lg-popover-fill` | `rgba(255, 255, 255, 0.72)` | `rgba(14, 22, 40, 0.68)` | Floating optical glass popover |
-| `--fg` | `#0b1324` | `#f8fafc` | Primary ink (>10:1 contrast) |
-| `--fg-muted` | `#475569` | `#b4c4dd` | Secondary labels (>=4.5:1 contrast) |
-| `--accent` | `#0049b8` | `#3898ff` | Apple Sapphire primary CTA & active state |
-| `--danger` | `#9f1239` | `#fb7185` | Disconnect & laser pointer accent |
-| `--warn` | `#b45309` | `#f59e0b` | Pending signaling state |
+## 如何保护一次授权
 
-## Tactile "Duang Duang" Spring Physics (`public/js/liquid-glass.js`)
-- Hooke's-law damped harmonic oscillator (`k = 340–540, c = 14–26`, honoring `prefers-reduced-motion: reduce`):
-  - **Nav Droplet Lens**: velocity-driven horizontal squash-and-stretch + underdamped settle overshoot when switching tabs.
-  - **Tactile Press**: `pointerdown` elastic compression (`1.055 × 0.92`) with buoyant spring rebound on release for floating capsules, HUD buttons, quality chips, and CTAs.
-  - **HUD Drag Inertia & Popover Spring**: subtle viscous tilt/stretch while dragging `#hud-pill` / `#virtual-pad`, elastic settle on release, and jelly pop-in on popover open.
+传输通道建立后，控制端还需要发送配对请求。被控端在当前会话内校验密码策略，展示权限和对方名称。对方声明的名称不能独立证明身份。授权前禁止传画面、文件或发送系统输入。一次免密不跨重启，不会被拒绝的请求消耗。关闭密码和开启共享分别管理。
 
-## Typography, Radii & Icons
-- **UI Stack**: `-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable Text", "PingFang SC", "Microsoft YaHei UI", sans-serif`
-- **Tabular Telemetry Stack**: `"SF Mono", "Cascadia Mono", ui-monospace, Consolas, monospace` with `font-variant-numeric: tabular-nums`
-- **Radii**: `999px` capsules/pills/chips, `24px–26px` cards/popovers, `12px–14px` inputs
-- **Icons**: Uniform `1.75px` stroke inline SVGs
-- **Quality Tooltip**: Hovering/focusing the `不限制` quality chip reveals `让画质自己飞，不限制`.
+同意后，采集线程才开始工作。键鼠、文件和接力均检查对应权限。信令接力会结束旧会话、更新会话标识和凭据，接手人仍需被控端确认。断开后清理连接、远端按下的键鼠状态和未完成的文件。断线重连只恢复信令注册，已结束的会话不会自动恢复。
+
+## 画面如何传输
+
+`PeerTransport.cs` 和 `public/js/native-peer.js` 通过协商好的两个 WebRTC DataChannel 传控制和画面。大于浏览器协商上限的图片会分片。`DesktopCapture.cs` 负责屏幕采集、光标合成、缩放和 JPEG 编码。`RemoteViewer.cs` 解码画面并显示真实统计。离线预览使用明确标识的合成图。
+
+Windows 双端在约 9 秒仍无法完成直连，或数据通道提前失败时，可用 `RelayTransport.cs` 连接服务器的 `/relay`。两张一次性票据只关联同一会话的两个方向。外层 WSS 内再协商 TLS，用信令通道传递本次会话证书指纹。此设计依赖可信信令服务，不能抵御信令服务本身恶意替换协商数据。
+
+直接和中转传输共享画面格式及确认机制。每条连接最多保留两帧未确认的画面，等待期间跳过采集。单帧传输上限为 8 MiB，含帧头。「不限制」移除分辨率降采样并使用最高 JPEG 质量。高分辨率、高细节桌面可能超过单帧上限，请切回原画或较小档位。
+
+## 打包范围
+
+`scripts/build-packages.js` 只打包明确列出的文件。Windows 端从随包的 ICO 读取图标，Android 和 Mac 使用同一份 `icon.svg` 派生的资源。公开版不内置任何个人配置。Windows 可读取当前用户的 `%LOCALAPPDATA%\WaterTubeRemote\server-profile.json` 作为初次配置，令牌使用 Windows DPAPI 保护，已主动保存的离线设置优先。
+
+服务端位于 `server/`，与桌面操作代码分离。默认关闭旧版信令转发画面能力。仅在兼容性测试或明确要求的旧环境才会启用它。

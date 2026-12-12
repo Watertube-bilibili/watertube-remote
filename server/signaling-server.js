@@ -1,883 +1,602 @@
-const http = require('http');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const crypto = require('crypto');
+'use strict';
+
+const http = require('node:http');
+const https = require('node:https');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const { TinyWebSocketServer } = require('./tiny-ws');
-const { HostBridge, sendWolPacket, getLanIpv4List, getLocalMacAddress } = require('./host-bridge');
-const { AutoUpdater, readPackageVersion } = require('./updater');
+const { configureIce } = require('./ice-servers');
+const { version } = require('../package.json');
 
-const BATON_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const BATON_TTL_MS = 5 * 60 * 1000;
-
-function generateBatonCode(len = 6) {
-  let out = '';
-  const bytes = crypto.randomBytes(len);
-  for (let i = 0; i < len; i++) {
-    out += BATON_ALPHABET[bytes[i] % BATON_ALPHABET.length];
-  }
-  return out;
-}
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.ico': 'image/x-icon',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.webp': 'image/webp'
+const NATIVE_RTC = 'rtc-v1';
+const BATON_TTL = 5 * 60 * 1000;
+const WEB_TYPES = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json', '.webp': 'image/webp'
 };
 
-function isLoopbackAddress(addr) {
-  if (!addr) return false;
-  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+function handleHttp(req, res, publicDir, tokenRequired, tcpRelay) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  const fail = (status) => { res.writeHead(status); res.end(); };
+  if (!['GET', 'HEAD'].includes(req.method)) return fail(405);
+  let urlPath;
+  try { urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname); }
+  catch { return fail(400); }
+  if (urlPath === '/api/info') {
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({
+      ok: true, app: 'WaterTube Remote', version, tokenRequired, tcpRelay,
+      hostname: '浏览器', isLoopbackCaller: false, lanUrls: [], transports: [NATIVE_RTC]
+    }));
+    return;
+  }
+
+  // The server has no OS or management bridge, even when a reverse proxy
+  // makes every request appear to be from localhost.
+  if (urlPath.startsWith('/api/') || !publicDir) return fail(404);
+  const name = urlPath === '/' ? 'index.html' : urlPath.slice(1);
+  const mime = WEB_TYPES[path.extname(name).toLowerCase()];
+  if (!mime || !/^[a-z0-9_./-]+$/i.test(name)) return fail(404);
+  fs.realpath(path.resolve(publicDir, name), (err, file) => {
+    if (err || !file.startsWith(publicDir + path.sep)) return fail(404);
+    const stream = fs.createReadStream(file);
+    stream.on('error', () => res.headersSent ? res.destroy() : fail(404));
+    stream.once('open', () => {
+      res.writeHead(200, { 'Content-Type': mime });
+      stream.pipe(res);
+    });
+  });
 }
 
-function readJsonBody(req) {
-  return new Promise((resolve, reject) => {
-    let raw = '';
-    req.on('data', (chunk) => {
-      raw += chunk;
-      if (raw.length > 2 * 1024 * 1024) {
-        reject(new Error('Body too large'));
+function deviceNumber(value) {
+  const id = typeof value === 'string' ? value.replace(/\s/g, '') : '';
+  return /^\d{9}$/.test(id) ? id : '';
+}
+
+function label(value, fallback = '') {
+  return typeof value === 'string' && value ? value.replace(/[\x00-\x1f\x7f]/g, '').slice(0, 80) : fallback;
+}
+
+function screens(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 16).filter((s) => s && Number.isInteger(s.width) && Number.isInteger(s.height))
+    .map(({ index, primary, x, y, width, height }, i) => ({
+      index: Number.isInteger(index) ? index : i, primary: primary === true,
+      x: Number.isInteger(x) ? x : 0, y: Number.isInteger(y) ? y : 0, width, height
+    }));
+}
+
+function send(peer, message) {
+  if (peer?.ws.readyState === 1) peer.ws.send(JSON.stringify(message));
+}
+
+function batonCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.randomBytes(6), (b) => alphabet[b % alphabet.length]).join('');
+}
+
+function peerName(peer) {
+  return { peerId: peer.id, hostname: peer.hostname, deviceId: peer.deviceId || peer.claimedId };
+}
+
+// A relay pairs exactly two dedicated sockets. The server never interprets
+// the inner TLS stream. No credential is sent in the HTTP request target.
+function createTcpRelay() {
+  const tickets = new Map();
+  const lifetime = 120000;
+
+  function issue() {
+    const controllerTicket = crypto.randomBytes(32).toString('hex');
+    const hostTicket = crypto.randomBytes(32).toString('hex');
+    const participants = [null, null];
+    const expires = Date.now() + lifetime;
+    let closed = false, ready = false, requested = false, approved = false;
+    const timer = setTimeout(() => close(1008), lifetime);
+    timer.unref();
+
+    function close(code = 1000) {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timer);
+      tickets.delete(hostTicket);
+      tickets.delete(controllerTicket);
+      for (const ws of participants) {
+        ws?.socket.resume();
+        ws?.close(code);
       }
+      participants.fill(null);
+    }
+
+    function start() {
+      if (closed || ready || !approved || !participants.every(Boolean)) return;
+      ready = true;
+      clearTimeout(timer);
+      for (const ws of participants) {
+        ws.allowBinary = true;
+        ws.maxMessageBytes = 65536;
+        ws.socket.setTimeout(120000, () => close(1001));
+        ws.send(JSON.stringify({ type: 'relay-ready' }));
+      }
+    }
+
+    function attach(index, ws) {
+      if (closed || Date.now() >= expires) return ws.close(1008);
+      participants[index] = ws;
+      ws.once('close', () => close());
+      let paused = false;
+      ws.on('message', (data, binary) => {
+        if (!binary || !ready || !data.length) return close(1008);
+        const other = participants[1 - index];
+        if (!other || other.socket.writableLength > 512 * 1024) return close(1009);
+        // Forward whole binary messages in order. Pausing this side applies
+        // TCP backpressure to the sender instead of queuing frames in JS.
+        if (!other.send(data) && !paused) {
+          paused = true;
+          ws.socket.pause();
+          other.socket.once('drain', () => {
+            paused = false;
+            if (!closed) ws.socket.resume();
+          });
+        }
+      });
+      start();
+    }
+
+    tickets.set(controllerTicket, (ws) => attach(0, ws));
+    tickets.set(hostTicket, (ws) => attach(1, ws));
+    return {
+      controllerTicket, hostTicket, close,
+      get active() { return ready; },
+      negotiate(fromController, { type, fingerprint }) {
+        if (closed || approved || Date.now() >= expires) return;
+        if (type === 'tcp-fallback' && fromController && !requested) {
+          requested = true;
+          return { type };
+        }
+        if (type === 'tcp-ready' && !fromController && requested &&
+            typeof fingerprint === 'string' && /^[a-f0-9]{64}$/.test(fingerprint)) {
+          approved = true;
+          start();
+          return { type, fingerprint };
+        }
+      }
+    };
+  }
+
+  function authorize(ws, url) {
+    if (url.search) return ws.close(1008);
+    ws.maxMessageBytes = 512;
+    const timer = setTimeout(() => ws.close(1008), 10000);
+    timer.unref();
+    ws.once('close', () => clearTimeout(timer));
+    ws.once('message', (raw) => {
+      clearTimeout(timer);
+      let auth;
+      try { auth = JSON.parse(raw); } catch { return ws.close(1008); }
+      const attach = auth?.type === 'relay-auth' && tickets.get(auth.ticket);
+      if (!attach) return ws.close(1008);
+      tickets.delete(auth.ticket);
+      attach(ws);
     });
-    req.on('end', () => {
-      if (!raw) return resolve({});
-      try { resolve(JSON.parse(raw)); }
-      catch (e) { reject(e); }
-    });
-    req.on('error', reject);
-  });
+  }
+
+  return { issue, authorize, lifetime };
+}
+
+// rtc-v1 uses flat strings. The older browser WebRTC protocol nests
+// RTCSessionDescription and RTCIceCandidate objects instead.
+function validatedSignal(session, fromController, payload) {
+  if (!payload) return;
+  const { type, sdp, candidate, mid } = payload;
+  const native = session.transport === NATIVE_RTC;
+  if (native && (type === 'tcp-fallback' || type === 'tcp-ready')) {
+    return session.relay?.negotiate(fromController, payload);
+  }
+  if (type === 'offer' || type === 'answer') {
+    if (fromController !== (type === 'offer')) return;
+    const text = native ? sdp : sdp?.sdp;
+    if (typeof text !== 'string' || text.length > 65536 || !/^v=0(\r?\n|$)/.test(text)) return;
+    if (!native && sdp.type && sdp.type !== type) return;
+    if (native) {
+      if (type === 'offer' ? session.offered : !session.offered || session.answered) return;
+      if (type === 'offer') session.offered = true;
+      else session.answered = true;
+    }
+    return { type, sdp: native ? text : { type, sdp: text } };
+  }
+  if (type !== (native ? 'candidate' : 'ice')) return;
+  const text = native ? candidate : candidate?.candidate;
+  if (typeof text !== 'string' || !/^(?:a=)?candidate:[^\r\n\0]{1,2048}$/.test(text)) return;
+  if (native) {
+    if (typeof mid !== 'string' || !/^[a-z0-9_.-]{0,64}$/i.test(mid)) return;
+    if (++session.candidateCount > 256) return;
+    return { type, candidate: text, mid };
+  }
+  const { sdpMid, sdpMLineIndex, usernameFragment } = candidate;
+  if (sdpMid != null && typeof sdpMid !== 'string') return;
+  if (sdpMLineIndex != null && !Number.isInteger(sdpMLineIndex)) return;
+  if (usernameFragment != null && typeof usernameFragment !== 'string') return;
+  return { type, candidate: { candidate: text, sdpMid, sdpMLineIndex, usernameFragment } };
 }
 
 function createSignalingServer(options = {}) {
-  const rootDir = options.rootDir || path.resolve(__dirname, '..');
-  const publicDir = options.publicDir || path.join(rootDir, 'public');
-  const preferredPort = Number(options.port ?? process.env.PORT ?? 8787);
+  const publicRoot = options.publicDir || path.resolve(options.rootDir || path.join(__dirname, '..'), 'public');
+  const publicDir = options.publicDir !== false && fs.existsSync(publicRoot) ? fs.realpathSync(publicRoot) : null;
+  const port = Number(options.port ?? process.env.PORT ?? 8787);
+  const bind = options.bindHost ?? process.env.BIND_HOST ?? '127.0.0.1';
   const requiredToken = String(options.token ?? process.env.SIGNAL_TOKEN ?? '');
-  const hostBridge = options.hostBridge || new HostBridge({ rootDir });
-  const appVersion = readPackageVersion(rootDir);
-  const updater = options.updater || new AutoUpdater({
-    rootDir,
-    currentVersion: appVersion,
-    feedUrl: options.updateFeedUrl,
-    onExit: () => {
-      try { hostBridge.dispose(); } catch {}
-    }
+  const legacyFrames = options.allowLegacyFrames ?? (process.env.ALLOW_LEGACY_FRAMES === '1');
+  const isLocal = ['127.0.0.1', '::1'].includes(bind);
+  if (!isLocal && requiredToken.trim().length < 16) {
+    throw new Error('A non-loopback listener requires SIGNAL_TOKEN of at least 16 characters');
+  }
+  const issueIce = configureIce(options, Boolean(requiredToken));
+  const pepper = crypto.randomBytes(32);
+  const digest = (key) => crypto.createHmac('sha256', pepper).update(key).digest();
+  const tokenHash = digest(requiredToken);
+  const authenticated = (value) => !requiredToken ||
+    (typeof value === 'string' && crypto.timingSafeEqual(tokenHash, digest(value)));
+  const hashPin = (value) => typeof value === 'string' && value.length && value.length <= 256 ? digest(value) : null;
+
+  const hosts = new Map(); // device number -> registered connection
+  const peers = new Set();
+  const sessions = new Map();
+  const batons = new Map();
+  const certFile = options.certFile ?? process.env.TLS_CERT_FILE;
+  const keyFile = options.keyFile ?? process.env.TLS_KEY_FILE;
+  if (!!certFile !== !!keyFile) throw new Error('Set both TLS_CERT_FILE and TLS_KEY_FILE');
+  const tcpRelay = options.tcpRelay ?? (process.env.TCP_RELAY === '1');
+  if (tcpRelay && !requiredToken.trim()) throw new Error('TCP_RELAY requires SIGNAL_TOKEN');
+  if (tcpRelay && !certFile && !isLocal) throw new Error('Public TCP_RELAY requires TLS_CERT_FILE and TLS_KEY_FILE');
+  const relay = tcpRelay ? createTcpRelay() : null;
+  const handler = (req, res) => handleHttp(req, res, publicDir, !!requiredToken, !!relay);
+  const server = certFile
+    ? https.createServer({ cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile), minVersion: 'TLSv1.2' }, handler)
+    : http.createServer(handler);
+  server.maxConnections = 512;
+  const wss = new TinyWebSocketServer(server, relay ? ['/ws', '/relay'] : '/ws', (req) => {
+    if (requiredToken) return true;
+    // A local server without a token must not accept arbitrary browser origins.
+    if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host)) return false;
+    if (!req.headers.origin) return true;
+    try { return new URL(req.headers.origin).host === req.headers.host; }
+    catch { return false; }
   });
 
-  // Signaling registries
-  const hosts = new Map();       // deviceId -> { deviceId, passcode, unattended, hostname, monitors, mac, allowRelay, ws, peerId }
-  const peers = new Map();       // peerId -> { peerId, ws, isLoopback, authenticated, deviceId, hostname }
-  const sessions = new Map();    // sessionId -> { sessionId, hostPeerId, hostDeviceId, hostHostname, hostMonitors, ctrlPeerId, ctrlDeviceId, ctrlHostname, mode, relayChain }
-  const batons = new Map();      // batonCode -> { batonCode, sessionId, fromPeerId, fromDeviceId, fromHostname, targetDeviceId, hostPeerId, hostDeviceId, hostHostname, hostMonitors, mode, relayChain, note, expiresAt }
+  function listPeers(recipient) {
+    const list = Array.from(hosts.values(), (p) => ({
+      deviceId: p.deviceId, hostname: p.hostname, monitors: p.monitors, clientType: p.clientType,
+      transport: p.transport, allowRelay: p.allowRelay, pinOptional: p.pinOptional, online: true
+    }));
+    const msg = { type: 'peers-list', peers: list };
+    if (recipient) return send(recipient, msg);
+    for (const p of peers) if (p.authenticated) send(p, msg);
+  }
 
-  const server = http.createServer(async (req, res) => {
-    const reqUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    const pathname = decodeURIComponent(reqUrl.pathname);
-
-    if (pathname === '/api/info' && req.method === 'GET') {
-      const addr = server.address();
-      const activePort = addr && typeof addr === 'object' ? addr.port : preferredPort;
-      const lanUrls = getLanIpv4List().map((ip) => `http://${ip}:${activePort}`);
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*'
-      });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          app: 'WaterTube Remote',
-          version: appVersion,
-          hostname: os.hostname(),
-          mac: getLocalMacAddress(),
-          port: activePort,
-          tokenRequired: Boolean(requiredToken),
-          lanUrls,
-          isLoopbackCaller: isLoopbackAddress(req.socket.remoteAddress),
-          onlineHosts: hosts.size
-        })
-      );
-      return;
+  function register(peer, msg) {
+    const id = deviceNumber(msg.deviceId);
+    if (!id || (msg.transport != null && msg.transport !== NATIVE_RTC)) {
+      return send(peer, { type: 'error', error: '设备码或传输协议无效' });
     }
-
-    if (pathname === '/api/turn-credentials' && req.method === 'GET') {
-      const cfId = process.env.CF_TURN_TOKEN_ID || '';
-      const cfTok = process.env.CF_TURN_API_TOKEN || '';
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*'
-      });
-      if (!cfId || !cfTok) {
-        res.end(JSON.stringify({ ok: true, provider: 'none', iceServers: [] }));
-        return;
-      }
-      try {
-        const cfRes = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${cfId}/credentials/generate-ice-servers`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${cfTok}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({ ttl: 3600 })
-        });
-        const data = await cfRes.json();
-        const rawList = Array.isArray(data.iceServers) ? data.iceServers : data.iceServers ? [data.iceServers] : [];
-        res.end(JSON.stringify({ ok: true, provider: 'cloudflare', iceServers: rawList }));
-      } catch (err) {
-        res.end(JSON.stringify({ ok: false, error: err.message, iceServers: [] }));
-      }
-      return;
+    if (hosts.has(id) && hosts.get(id) !== peer) {
+      return send(peer, { type: 'error', error: '此设备码已在线，请检查是否重复启动客户端' });
     }
-
-    // Loopback-only Host OS Bridge endpoints
-    if (pathname.startsWith('/api/host/')) {
-      if (!isLoopbackAddress(req.socket.remoteAddress)) {
-        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: 'Host API restricted to loopback desktop client' }));
-        return;
-      }
-      try {
-        await handleHostHttp(pathname, req, res);
-      } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: err.message }));
-      }
-      return;
+    if (peer.deviceId && (id !== peer.deviceId || peer.transport !== msg.transport)) {
+      return send(peer, { type: 'error', error: '变更设备码或传输协议需要重新连接' });
     }
-
-    // Static public files (with fallback to root icon.svg)
-    let relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-    let resolved = path.resolve(publicDir, relPath);
-    if (relPath === 'icon.svg' && !fs.existsSync(resolved)) {
-      const rootIcon = path.join(rootDir, 'icon.svg');
-      if (fs.existsSync(rootIcon)) resolved = rootIcon;
-    } else if (!resolved.startsWith(path.resolve(publicDir))) {
-      res.writeHead(403);
-      res.end('Forbidden');
-      return;
+    if (msg.transport !== NATIVE_RTC && msg.clientType === 'native-win32' && !legacyFrames) {
+      return send(peer, { type: 'error', error: '请更新 Windows 客户端，使用 WebRTC 直连' });
     }
+    peer.deviceId = id;
+    peer.hostname = label(msg.hostname, '电脑');
+    peer.transport = msg.transport;
+    peer.clientType = msg.transport === NATIVE_RTC || msg.clientType === 'native-win32' ? 'native-win32' : 'web';
+    peer.passcode = hashPin(msg.passcode);
+    peer.unattended = hashPin(msg.unattended);
+    // Only the new native host asks for separate local approval on every
+    // session. Legacy clients must always supply a matching PIN.
+    peer.pinOptional = peer.transport === NATIVE_RTC && msg.pinOptional === true;
+    peer.monitors = screens(msg.monitors);
+    peer.allowRelay = msg.allowRelay === true;
+    if (legacyFrames && !peer.transport) peer.ws.maxMessageBytes = 4 * 1024 * 1024;
+    hosts.set(id, peer);
+    send(peer, { type: 'host-registered', deviceId: id, transport: msg.transport });
+    listPeers();
+  }
 
-    if (!fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
-      res.writeHead(404);
-      res.end('Not Found');
-      return;
+  function removeSession(session) {
+    sessions.delete(session.id);
+    batons.delete(session.baton);
+    session.host.activeSession = null;
+    clearTimeout(session.timeout);
+    session.relay?.close();
+  }
+
+  function beginSession(host, controller, mode, previous) {
+    const id = crypto.randomBytes(16).toString('hex');
+    const priorChain = previous?.chain || [];
+    const chain = [...priorChain, { ...peerName(controller), hop: priorChain.length + 1, ts: Date.now() }];
+    const session = { id, host, controller, mode, chain, transport: host.transport, candidateCount: 0 };
+    host.activeSession = id;
+    sessions.set(id, session);
+    const rtc = session.transport === NATIVE_RTC;
+    if (rtc) {
+      session.relay = relay?.issue();
+      session.timeout = setTimeout(() => {
+        if (session.answered || session.relay?.active) return;
+        removeSession(session);
+        for (const p of [host, controller]) send(p, { type: 'session-ended', sessionId: id });
+      }, relay?.lifetime || 90000);
+      session.timeout.unref();
     }
-
-    const ext = path.extname(resolved).toLowerCase();
-    res.writeHead(200, {
-      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': 'no-store'
-    });
-    fs.createReadStream(resolved).pipe(res);
-  });
-
-  async function handleHostHttp(pathname, req, res) {
-    const send = (obj, status = 200) => {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify(obj));
+    const common = {
+      sessionId: id, mode, transport: session.transport,
+      isRelayHandoff: !!previous, relayChain: chain, allowRelay: host.allowRelay
     };
+    send(controller, {
+      tcpRelayTicket: session.relay?.controllerTicket,
+      ...common, type: 'connect-accepted', targetId: host.deviceId, hostPeerId: host.id, hostname: host.hostname,
+      monitors: host.monitors, clientType: host.clientType, rtcIceServers: rtc ? issueIce() : undefined
+    });
+    send(host, {
+      tcpRelayTicket: session.relay?.hostTicket,
+      ...common, type: 'incoming-session', ctrlPeerId: controller.id, ctrlHostname: controller.hostname,
+      ctrlDeviceId: peerName(controller).deviceId, isLoopbackPair: false, rtcIceServers: rtc ? issueIce() : undefined
+    });
+  }
 
-    if (pathname === '/api/host/state' && req.method === 'GET') {
-      const monitors = await hostBridge.getMonitors();
-      return send({
-        ok: true,
-        permissions: hostBridge.permissions,
-        monitors,
-        lanPeers: hostBridge.getLanPeers(),
-        downloadDir: hostBridge.getDownloadDir()
-      });
+  function authenticateSession(controller, msg) {
+    const targetId = deviceNumber(msg.targetId);
+    const host = hosts.get(targetId);
+    const reject = (reason) => send(controller, { type: 'connect-rejected', targetId, reason });
+    if (!host) return reject('目标设备不在线或未开启共享');
+    if (host === controller) return reject('无法连接本机');
+    if (host.transport !== msg.transport || (controller.deviceId && controller.transport !== host.transport)) {
+      return reject('两端传输协议不同，请使用相同版本的桌面客户端');
     }
-    if (pathname === '/api/host/permissions' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      return send({ ok: true, permissions: hostBridge.setPermissions(body) });
-    }
-    if (pathname === '/api/host/command' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      if (body.type === 'privacy') return send(await hostBridge.setPrivacy(body.enable, body.monitor || 0));
-      if (body.type === 'mute') return send(await hostBridge.setMute(body.enable));
-      if (body.type === 'annotate') return send(await hostBridge.sendAnnotate(body));
-      if (body.type === 'restore') {
-        await hostBridge.restoreOnDisconnect();
-        return send({ ok: true });
+    const missing = msg.passcode == null || msg.passcode === '';
+    if (missing && !host.pinOptional) return reject('目标设备需要连接密码');
+    if (!missing && host.blockUntil > Date.now()) return reject('密码错误次数过多，请稍后重试');
+    const pin = hashPin(msg.passcode);
+    const matches = (value) => value && pin && crypto.timingSafeEqual(pin, value);
+    if (!missing && ![host.passcode, host.unattended].some(matches)) {
+      if (++host.failures >= 5) {
+        host.blockUntil = Date.now() + 60000;
+        host.failures = 0;
       }
-      return send(await hostBridge.handleInputCommand(body));
+      return reject('连接密码错误');
     }
-    if (pathname === '/api/host/wol' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      const r = await sendWolPacket(body.mac, body.broadcastIp || '255.255.255.255', body.port || 9);
-      return send(r);
+    if (!missing) host.failures = 0;
+    if (host.activeSession) return reject('目标设备正在会话中');
+    if (!controller.deviceId) {
+      controller.claimedId = deviceNumber(msg.ctrlDeviceId);
+      controller.hostname = label(msg.ctrlHostname, '控制端');
     }
-    if (pathname === '/api/host/files/list' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      return send({ ok: true, ...hostBridge.listDirectory(body.dir) });
+    beginSession(host, controller, ['desktop', 'file', 'terminal'].includes(msg.mode) ? msg.mode : 'desktop');
+  }
+
+  function invite(peer, msg) {
+    const session = sessions.get(msg.sessionId);
+    const fail = (error) => send(peer, { type: 'relay-error', error });
+    if (!session || peer !== session.controller) return fail('仅当前主控方可以发起接力');
+    if (!session.host.allowRelay) return fail('被控端未开启接力权限');
+    const target = msg.type === 'relay-handoff' ? hosts.get(deviceNumber(msg.targetDeviceId)) : null;
+    if (target === undefined) return fail('目标设备未在线');
+    if (target && (target === peer || target === session.host || target.transport !== session.transport)) {
+      return fail('请选择其他使用相同协议的接力设备');
     }
-    if (pathname === '/api/host/files/save' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      return send(hostBridge.saveIncomingFileChunk(body));
-    }
-    if (pathname === '/api/host/files/read' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      return send({ ok: true, ...hostBridge.readFileBase64(body.path, body.offset || 0, body.length || 49152) });
-    }
-    if (pathname === '/api/host/lan-peers' && req.method === 'GET') {
-      return send({ ok: true, peers: hostBridge.getLanPeers() });
-    }
-    if (pathname === '/api/host/update/status' && req.method === 'GET') {
-      return send(updater.getStatus());
-    }
-    if (pathname === '/api/host/update/check' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      return send(await updater.checkForUpdate({ feedUrl: body.feedUrl }));
-    }
-    if (pathname === '/api/host/update/download' && req.method === 'POST') {
-      return send(await updater.downloadUpdate());
-    }
-    if (pathname === '/api/host/update/prefs' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      return send(updater.setPrefs(body));
-    }
-    if (pathname === '/api/host/update/apply' && req.method === 'POST') {
-      const body = await readJsonBody(req);
-      const hasActive = Boolean(body.activeSession) || sessions.size > 0;
-      const result = updater.applyUpdate({
-        activeSession: hasActive,
-        allowExit: body.allowExit !== false
+    if (session.chain.length >= 32) return fail('接力次数已达上限，请重新连接');
+    batons.delete(session.baton);
+    let code;
+    do { code = batonCode(); } while (batons.has(code));
+    session.baton = code;
+    batons.set(code, { session, target, expiresAt: Date.now() + BATON_TTL });
+    const info = {
+      batonCode: code, hostDeviceId: session.host.deviceId, hostHostname: session.host.hostname,
+      relayChain: session.chain, expiresInSec: BATON_TTL / 1000
+    };
+    if (target) {
+      send(target, {
+        type: 'relay-offer', ...info, fromDeviceId: peerName(peer).deviceId,
+        fromHostname: peer.hostname, nextHop: session.chain.length + 1, note: label(msg.note)
       });
-      return send(result, result.ok ? 200 : 409);
-    }
-    return send({ ok: false, error: 'Unknown host endpoint' }, 404);
-  }
-
-  // WebSocket signaling & optional loopback bridge channel
-  const wss = new TinyWebSocketServer(server, '/ws');
-
-  function safeSend(ws, obj) {
-    if (ws && ws.readyState === 1) {
-      ws.send(JSON.stringify(obj));
+      send(peer, { type: 'relay-sent', batonCode: code, targetDeviceId: target.deviceId });
+    } else {
+      send(peer, { type: 'relay-baton-created', ...info });
     }
   }
 
-  function broadcastPeersList() {
-    const list = [];
-    for (const h of hosts.values()) {
-      list.push({
-        deviceId: h.deviceId,
-        hostname: h.hostname,
-        monitors: h.monitors || [],
-        mac: h.mac || '',
-        clientType: h.clientType || 'web',
-        allowRelay: h.allowRelay !== false,
-        online: true
-      });
+  function claim(peer, msg) {
+    const code = label(msg.batonCode).trim().toUpperCase();
+    const baton = batons.get(code);
+    const fail = (error) => send(peer, { type: 'relay-error', error });
+    if (!baton || baton.expiresAt <= Date.now() || (baton.target && peer !== baton.target)) {
+      return fail('接力码无效或已过期');
     }
-    for (const p of peers.values()) {
-      if (p.authenticated) {
-        safeSend(p.ws, { type: 'peers-list', peers: list });
+    const { session } = baton;
+    const { host, controller, transport } = session;
+    if (msg.type === 'relay-decline') {
+      if (baton.target !== peer) return;
+      batons.delete(code);
+      return send(controller, { type: 'relay-declined', batonCode: code, byHostname: peer.hostname });
+    }
+    if (!host.allowRelay || peer === host || peer === controller) return fail('无法交接此会话');
+    if (msg.transport !== transport || (peer.deviceId && peer.transport !== transport)) {
+      return fail('两端传输协议不同，请使用相同版本的桌面客户端');
+    }
+    if (!peer.deviceId) {
+      peer.claimedId = deviceNumber(msg.deviceId);
+      peer.hostname = label(msg.hostname, '接棒控制端');
+    }
+    removeSession(session);
+    if (transport === NATIVE_RTC) send(host, { type: 'session-ended', sessionId: session.id });
+    beginSession(host, peer, session.mode, session);
+    send(controller, {
+      type: 'relay-handed-off', sessionId: session.id, nextSessionId: host.activeSession,
+      nextDeviceId: peerName(peer).deviceId, nextHostname: peer.hostname,
+      relayChain: sessions.get(host.activeSession).chain
+    });
+  }
+
+  function route(peer, msg) {
+    const session = sessions.get(msg.sessionId);
+    if (!session || (session.controller !== peer && session.host !== peer)) return;
+    const fromController = session.controller === peer;
+    const other = fromController ? session.host : session.controller;
+    if (msg.type === 'end-session') {
+      removeSession(session);
+      send(other, { type: 'session-ended', sessionId: session.id });
+      return;
+    }
+    let payload;
+    if (msg.type === 'signal') {
+      payload = validatedSignal(session, fromController, msg.payload);
+      if (!payload) return;
+    } else {
+      // Explicit opt-in for pre-WebRTC Windows hosts only. Never use this path
+      // as a fallback when rtc-v1 ICE negotiation fails.
+      if (!legacyFrames || session.transport || session.host.clientType !== 'native-win32') return;
+      if (msg.type === 'native-input' && !fromController) return;
+      if ((msg.type === 'native-frame' || msg.type === 'native-meta') && fromController) return;
+      if (!msg.payload || typeof msg.payload !== 'object' || Array.isArray(msg.payload)) return;
+      payload = msg.payload;
+    }
+    send(other, { type: msg.type, sessionId: session.id, fromPeerId: peer.id, payload });
+  }
+
+  function receive(peer, raw) {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (typeof msg?.type !== 'string') return;
+    if (msg.type === 'auth') {
+      if (!authenticated(msg.token)) {
+        send(peer, { type: 'auth-error', error: '信令令牌无效' });
+        if (++peer.authFailures >= 3) peer.ws.close(1008);
+        return;
       }
+      peer.authenticated = true;
+      return send(peer, { type: 'auth-ok' });
+    }
+    if (!peer.authenticated) return send(peer, { type: 'error', error: '需要信令令牌' });
+    switch (msg.type) {
+      case 'ping':
+        return send(peer, { type: 'pong', ts: Number.isFinite(msg.ts) ? msg.ts : Date.now() });
+      case 'register-host':
+        return register(peer, msg);
+      case 'update-host':
+        if (hosts.get(peer.deviceId) !== peer) return;
+        if (msg.passcode !== undefined) peer.passcode = hashPin(msg.passcode);
+        if (msg.unattended !== undefined) peer.unattended = hashPin(msg.unattended);
+        if (msg.pinOptional !== undefined) {
+          peer.pinOptional = peer.transport === NATIVE_RTC && msg.pinOptional === true;
+        }
+        if (msg.monitors !== undefined) peer.monitors = screens(msg.monitors);
+        if (msg.allowRelay !== undefined) {
+          peer.allowRelay = msg.allowRelay === true;
+          if (!peer.allowRelay) batons.delete(sessions.get(peer.activeSession)?.baton);
+        }
+        return listPeers();
+      case 'list-peers':
+        return listPeers(peer);
+      case 'connect-request':
+        return authenticateSession(peer, msg);
+      case 'relay-handoff':
+      case 'relay-create-baton':
+        return invite(peer, msg);
+      case 'relay-accept':
+      case 'relay-decline':
+        return claim(peer, msg);
+      case 'signal':
+      case 'end-session':
+      case 'native-frame':
+      case 'native-input':
+      case 'native-meta':
+      case 'native-bulk':
+        return route(peer, msg);
     }
   }
 
-  function purgeBatonsForSession(sessionId) {
-    for (const [code, b] of batons.entries()) {
-      if (b.sessionId === sessionId || b.expiresAt <= Date.now()) {
-        batons.delete(code);
-      }
-    }
-  }
-
-  function findOnlinePeerByDeviceId(deviceId) {
-    const clean = String(deviceId || '').replace(/\s+/g, '');
-    if (!clean) return null;
-    const regHost = hosts.get(clean);
-    if (regHost && peers.has(regHost.peerId)) return peers.get(regHost.peerId);
-    for (const p of peers.values()) {
-      if (p.authenticated && p.deviceId === clean) return p;
-    }
-    return null;
-  }
-
-  wss.on('connection', (ws, req, parsedUrl) => {
-    const peerId = crypto.randomBytes(8).toString('hex');
-    const urlToken = parsedUrl.searchParams.get('token') || '';
-    const isLoopback = isLoopbackAddress(req.socket.remoteAddress);
-    const initialAuth = !requiredToken || urlToken === requiredToken;
-
+  wss.on('connection', (ws, req, url) => {
+    if (url.pathname === '/relay') return relay.authorize(ws, url);
     const peer = {
-      peerId,
-      ws,
-      isLoopback,
-      authenticated: initialAuth,
-      deviceId: null,
-      hostname: os.hostname()
+      id: crypto.randomBytes(16).toString('hex'), ws,
+      authenticated: authenticated(url.searchParams.get('token')),
+      deviceId: '', claimedId: '', hostname: '控制端', failures: 0, authFailures: 0, alive: true
     };
-    peers.set(peerId, peer);
-
-    safeSend(ws, {
-      type: 'welcome',
-      peerId,
-      authenticated: peer.authenticated,
-      tokenRequired: Boolean(requiredToken)
+    peers.add(peer);
+    send(peer, {
+      type: 'welcome', peerId: peer.id, authenticated: peer.authenticated,
+      tokenRequired: !!requiredToken, tcpRelay: !!relay, transports: [NATIVE_RTC]
     });
-
-    ws.on('message', (raw) => {
-      let msg;
-      try { msg = JSON.parse(String(raw)); } catch { return; }
-
-      if (msg.type === 'ping') {
-        safeSend(ws, { type: 'pong', ts: msg.ts || Date.now() });
-        return;
-      }
-
-      if (msg.type === 'auth') {
-        if (!requiredToken || msg.token === requiredToken) {
-          peer.authenticated = true;
-          safeSend(ws, { type: 'auth-ok' });
-          broadcastPeersList();
-        } else {
-          safeSend(ws, { type: 'auth-error', error: 'Invalid signaling token' });
-        }
-        return;
-      }
-
-      if (!peer.authenticated) {
-        safeSend(ws, { type: 'error', error: 'Authentication required (token mismatch)' });
-        return;
-      }
-
-      switch (msg.type) {
-        case 'register-host': {
-          const deviceId = String(msg.deviceId || '').replace(/\s+/g, '');
-          if (!deviceId) return;
-          if (peer.deviceId && hosts.get(peer.deviceId)?.peerId === peerId) {
-            hosts.delete(peer.deviceId);
-          }
-          peer.deviceId = deviceId;
-          peer.hostname = String(msg.hostname || os.hostname());
-          hosts.set(deviceId, {
-            deviceId,
-            passcode: String(msg.passcode || ''),
-            unattended: String(msg.unattended || ''),
-            hostname: peer.hostname,
-            monitors: Array.isArray(msg.monitors) ? msg.monitors : [],
-            mac: String(msg.mac || ''),
-            clientType: String(msg.clientType || 'web'),
-            allowRelay: msg.allowRelay !== undefined ? Boolean(msg.allowRelay) : true,
-            ws,
-            peerId
-          });
-          if (peer.isLoopback) {
-            const addr = server.address();
-            hostBridge.startLanDiscovery({
-              deviceId,
-              hostname: msg.hostname || os.hostname(),
-              port: addr && typeof addr === 'object' ? addr.port : preferredPort
-            });
-          }
-          safeSend(ws, { type: 'host-registered', deviceId });
-          broadcastPeersList();
-          break;
-        }
-
-        case 'update-host': {
-          if (!peer.deviceId || !hosts.has(peer.deviceId)) return;
-          const h = hosts.get(peer.deviceId);
-          if (msg.passcode !== undefined) h.passcode = String(msg.passcode);
-          if (msg.unattended !== undefined) h.unattended = String(msg.unattended);
-          if (msg.monitors !== undefined) h.monitors = msg.monitors;
-          if (msg.allowRelay !== undefined) h.allowRelay = Boolean(msg.allowRelay);
-          broadcastPeersList();
-          break;
-        }
-
-        case 'list-peers': {
-          const list = [];
-          for (const h of hosts.values()) {
-            list.push({
-              deviceId: h.deviceId,
-              hostname: h.hostname,
-              monitors: h.monitors || [],
-              mac: h.mac || '',
-              clientType: h.clientType || 'web',
-              allowRelay: h.allowRelay !== false,
-              online: true
-            });
-          }
-          safeSend(ws, { type: 'peers-list', peers: list });
-          break;
-        }
-
-        case 'connect-request': {
-          const targetId = String(msg.targetId || '').replace(/\s+/g, '');
-          const passcode = String(msg.passcode || '');
-          const hostEntry = hosts.get(targetId);
-          if (!hostEntry) {
-            safeSend(ws, { type: 'connect-rejected', targetId, reason: '目标设备不在线或未注册到当前信令服务器' });
-            return;
-          }
-          const validPass =
-            (hostEntry.passcode && hostEntry.passcode === passcode) ||
-            (hostEntry.unattended && hostEntry.unattended === passcode);
-          if (!validPass) {
-            safeSend(ws, { type: 'connect-rejected', targetId, reason: '连接密码错误' });
-            return;
-          }
-          if (msg.ctrlDeviceId && !peer.deviceId) {
-            peer.deviceId = String(msg.ctrlDeviceId).replace(/\s+/g, '');
-          }
-          if (msg.ctrlHostname) {
-            peer.hostname = String(msg.ctrlHostname);
-          }
-          const sessionId = crypto.randomBytes(8).toString('hex');
-          const initialChain = [
-            {
-              peerId,
-              deviceId: peer.deviceId || peerId.slice(0, 9),
-              hostname: peer.hostname || '控制端',
-              hop: 1,
-              ts: Date.now()
-            }
-          ];
-          sessions.set(sessionId, {
-            sessionId,
-            hostPeerId: hostEntry.peerId,
-            hostDeviceId: hostEntry.deviceId,
-            hostHostname: hostEntry.hostname,
-            hostMonitors: hostEntry.monitors || [],
-            ctrlPeerId: peerId,
-            ctrlDeviceId: peer.deviceId || '',
-            ctrlHostname: peer.hostname || '控制端',
-            mode: msg.mode || 'desktop',
-            allowRelay: hostEntry.allowRelay !== false,
-            relayChain: initialChain
-          });
-          safeSend(ws, {
-            type: 'connect-accepted',
-            sessionId,
-            targetId,
-            hostPeerId: hostEntry.peerId,
-            hostname: hostEntry.hostname,
-            monitors: hostEntry.monitors || [],
-            clientType: hostEntry.clientType || 'web',
-            mode: msg.mode || 'desktop',
-            allowRelay: hostEntry.allowRelay !== false,
-            relayChain: initialChain
-          });
-          safeSend(hostEntry.ws, {
-            type: 'incoming-session',
-            sessionId,
-            ctrlPeerId: peerId,
-            mode: msg.mode || 'desktop',
-            relayChain: initialChain,
-            isLoopbackPair: hostEntry.peerId === peerId || (peer.isLoopback && peers.get(hostEntry.peerId)?.isLoopback)
-          });
-          break;
-        }
-
-        case 'relay-handoff': {
-          const sess = sessions.get(msg.sessionId);
-          if (!sess || sess.ctrlPeerId !== peerId) {
-            safeSend(ws, { type: 'relay-error', error: '当前控制会话无效或已结束' });
-            return;
-          }
-          const hostEntry = hosts.get(sess.hostDeviceId);
-          const hostAllows = hostEntry ? hostEntry.allowRelay !== false : sess.allowRelay !== false;
-          if (!hostAllows) {
-            safeSend(ws, { type: 'relay-error', error: '被控端已关闭接力远控授权' });
-            return;
-          }
-          const targetId = String(msg.targetDeviceId || '').replace(/\s+/g, '');
-          const targetPeer = findOnlinePeerByDeviceId(targetId);
-          if (!targetPeer) {
-            safeSend(ws, { type: 'relay-error', error: '目标接收设备未在线，可改用“生成一次性接力码”传递' });
-            return;
-          }
-          if (targetPeer.peerId === peerId) {
-            safeSend(ws, { type: 'relay-error', error: '不能把控制权接力给自己' });
-            return;
-          }
-          const batonCode = generateBatonCode(6);
-          batons.set(batonCode, {
-            batonCode,
-            sessionId: sess.sessionId,
-            fromPeerId: peerId,
-            fromDeviceId: peer.deviceId || peerId.slice(0, 9),
-            fromHostname: peer.hostname || sess.ctrlHostname || '上一棒控制端',
-            targetDeviceId: targetId,
-            hostPeerId: sess.hostPeerId,
-            hostDeviceId: sess.hostDeviceId,
-            hostHostname: sess.hostHostname,
-            hostMonitors: sess.hostMonitors || [],
-            mode: sess.mode,
-            relayChain: sess.relayChain || [],
-            note: String(msg.note || ''),
-            expiresAt: Date.now() + BATON_TTL_MS
-          });
-          safeSend(targetPeer.ws, {
-            type: 'relay-offer',
-            batonCode,
-            fromDeviceId: peer.deviceId || peerId.slice(0, 9),
-            fromHostname: peer.hostname || sess.ctrlHostname || '伙伴电脑',
-            hostDeviceId: sess.hostDeviceId,
-            hostHostname: sess.hostHostname,
-            relayChain: sess.relayChain || [],
-            nextHop: (sess.relayChain || []).length + 1,
-            note: String(msg.note || '')
-          });
-          safeSend(ws, {
-            type: 'relay-sent',
-            batonCode,
-            targetDeviceId: targetId
-          });
-          break;
-        }
-
-        case 'relay-create-baton': {
-          const sess = sessions.get(msg.sessionId);
-          if (!sess || sess.ctrlPeerId !== peerId) {
-            safeSend(ws, { type: 'relay-error', error: '仅当前主控方可以发起接力交接' });
-            return;
-          }
-          const hostEntry = hosts.get(sess.hostDeviceId);
-          const hostAllows = hostEntry ? hostEntry.allowRelay !== false : sess.allowRelay !== false;
-          if (!hostAllows) {
-            safeSend(ws, { type: 'relay-error', error: '被控端未开启接力远控权限' });
-            return;
-          }
-          const batonCode = generateBatonCode(6);
-          batons.set(batonCode, {
-            batonCode,
-            sessionId: sess.sessionId,
-            fromPeerId: peerId,
-            fromDeviceId: peer.deviceId || peerId.slice(0, 9),
-            fromHostname: peer.hostname || sess.ctrlHostname || '控制端',
-            targetDeviceId: '',
-            hostPeerId: sess.hostPeerId,
-            hostDeviceId: sess.hostDeviceId,
-            hostHostname: sess.hostHostname,
-            hostMonitors: sess.hostMonitors || [],
-            mode: sess.mode,
-            relayChain: sess.relayChain || [],
-            note: String(msg.note || ''),
-            expiresAt: Date.now() + BATON_TTL_MS
-          });
-          safeSend(ws, {
-            type: 'relay-baton-created',
-            batonCode,
-            hostDeviceId: sess.hostDeviceId,
-            hostHostname: sess.hostHostname,
-            relayChain: sess.relayChain || [],
-            expiresInSec: Math.round(BATON_TTL_MS / 1000)
-          });
-          break;
-        }
-
-        case 'relay-accept': {
-          const code = String(msg.batonCode || '').trim().toUpperCase();
-          const baton = batons.get(code);
-          if (!baton || baton.expiresAt <= Date.now()) {
-            batons.delete(code);
-            safeSend(ws, { type: 'relay-error', error: '接力棒码无效或已过期' });
-            return;
-          }
-          if (msg.deviceId && !peer.deviceId) {
-            peer.deviceId = String(msg.deviceId).replace(/\s+/g, '');
-          }
-          if (msg.hostname) {
-            peer.hostname = String(msg.hostname);
-          }
-          if (baton.targetDeviceId && peer.deviceId && baton.targetDeviceId !== peer.deviceId) {
-            safeSend(ws, { type: 'relay-error', error: '该定向接力邀请不属于当前设备' });
-            return;
-          }
-          const oldSess = sessions.get(baton.sessionId);
-          const hostPeer = peers.get(baton.hostPeerId);
-          const hostEntry = hosts.get(baton.hostDeviceId);
-          if (!oldSess || !hostPeer) {
-            batons.delete(code);
-            safeSend(ws, { type: 'relay-error', error: '原远控会话或被控端已离线，无法接棒' });
-            return;
-          }
-          if (hostEntry && hostEntry.allowRelay === false) {
-            batons.delete(code);
-            safeSend(ws, { type: 'relay-error', error: '被控端已关闭接力远控权限' });
-            return;
-          }
-
-          batons.delete(code);
-          purgeBatonsForSession(baton.sessionId);
-          sessions.delete(baton.sessionId);
-
-          const nextChain = [
-            ...(baton.relayChain || []),
-            {
-              peerId,
-              deviceId: peer.deviceId || peerId.slice(0, 9),
-              hostname: peer.hostname || '接棒控制端',
-              hop: (baton.relayChain || []).length + 1,
-              ts: Date.now()
-            }
-          ];
-
-          const newSessionId = crypto.randomBytes(8).toString('hex');
-          sessions.set(newSessionId, {
-            sessionId: newSessionId,
-            hostPeerId: baton.hostPeerId,
-            hostDeviceId: baton.hostDeviceId,
-            hostHostname: baton.hostHostname,
-            hostMonitors: baton.hostMonitors || [],
-            ctrlPeerId: peerId,
-            ctrlDeviceId: peer.deviceId || '',
-            ctrlHostname: peer.hostname || '接棒控制端',
-            mode: baton.mode || 'desktop',
-            allowRelay: hostEntry ? hostEntry.allowRelay !== false : true,
-            relayChain: nextChain
-          });
-
-          const prevCtrl = peers.get(baton.fromPeerId);
-          if (prevCtrl) {
-            safeSend(prevCtrl.ws, {
-              type: 'relay-handed-off',
-              sessionId: baton.sessionId,
-              nextSessionId: newSessionId,
-              nextDeviceId: peer.deviceId || peerId.slice(0, 9),
-              nextHostname: peer.hostname || '伙伴电脑',
-              relayChain: nextChain
-            });
-          }
-
-          safeSend(ws, {
-            type: 'connect-accepted',
-            sessionId: newSessionId,
-            targetId: baton.hostDeviceId,
-            hostPeerId: baton.hostPeerId,
-            hostname: baton.hostHostname,
-            monitors: baton.hostMonitors || [],
-            clientType: hostEntry ? hostEntry.clientType || 'web' : 'web',
-            mode: baton.mode || 'desktop',
-            allowRelay: hostEntry ? hostEntry.allowRelay !== false : true,
-            isRelayHandoff: true,
-            relayChain: nextChain
-          });
-
-          safeSend(hostPeer.ws, {
-            type: 'incoming-session',
-            sessionId: newSessionId,
-            ctrlPeerId: peerId,
-            mode: baton.mode || 'desktop',
-            isRelayHandoff: true,
-            relayChain: nextChain,
-            isLoopbackPair: baton.hostPeerId === peerId || (peer.isLoopback && hostPeer.isLoopback)
-          });
-          break;
-        }
-
-        case 'relay-decline': {
-          const code = String(msg.batonCode || '').trim().toUpperCase();
-          const baton = batons.get(code);
-          if (!baton) return;
-          batons.delete(code);
-          const fromPeer = peers.get(baton.fromPeerId);
-          if (fromPeer) {
-            safeSend(fromPeer.ws, {
-              type: 'relay-declined',
-              batonCode: code,
-              byHostname: peer.hostname || peer.deviceId || '对方'
-            });
-          }
-          break;
-        }
-
-        case 'signal':
-        case 'native-frame':
-        case 'native-input':
-        case 'native-meta':
-        case 'native-bulk': {
-          const sess = sessions.get(msg.sessionId);
-          if (!sess) return;
-          if (peerId !== sess.ctrlPeerId && peerId !== sess.hostPeerId) return;
-          const destPeerId = peerId === sess.ctrlPeerId ? sess.hostPeerId : sess.ctrlPeerId;
-          const destPeer = peers.get(destPeerId);
-          if (destPeer) {
-            safeSend(destPeer.ws, {
-              type: msg.type,
-              sessionId: sess.sessionId,
-              fromPeerId: peerId,
-              payload: msg.payload
-            });
-          }
-          break;
-        }
-
-        case 'end-session': {
-          const sess = sessions.get(msg.sessionId);
-          if (!sess) return;
-          purgeBatonsForSession(sess.sessionId);
-          const otherId = peerId === sess.ctrlPeerId ? sess.hostPeerId : sess.ctrlPeerId;
-          const other = peers.get(otherId);
-          if (other) safeSend(other.ws, { type: 'session-ended', sessionId: sess.sessionId });
-          sessions.delete(msg.sessionId);
-          break;
-        }
-
-        // Loopback bridge commands (for local host shell + TCP tunnels without polling HTTP)
-        case 'host-shell-open': {
-          if (!peer.isLoopback) return;
-          try {
-            hostBridge.openShell(
-              msg.sessionId,
-              (data) => safeSend(ws, { type: 'host-shell-data', sessionId: msg.sessionId, data }),
-              (code) => safeSend(ws, { type: 'host-shell-exit', sessionId: msg.sessionId, code })
-            );
-          } catch (err) {
-            safeSend(ws, { type: 'host-shell-data', sessionId: msg.sessionId, data: `\r\n[错误] ${err.message}\r\n` });
-          }
-          break;
-        }
-        case 'host-shell-write': {
-          if (!peer.isLoopback) return;
-          hostBridge.writeShell(msg.sessionId, String(msg.data || ''));
-          break;
-        }
-        case 'host-shell-close': {
-          if (!peer.isLoopback) return;
-          hostBridge.closeShell(msg.sessionId);
-          break;
-        }
-        case 'host-tunnel-open': {
-          if (!peer.isLoopback) return;
-          hostBridge.openTargetTcp(
-            msg.connId,
-            msg.host,
-            msg.port,
-            (connId, buf) => safeSend(ws, { type: 'host-tunnel-data', connId, dataBase64: buf.toString('base64') }),
-            (connId, errMsg) => safeSend(ws, { type: 'host-tunnel-close', connId, error: errMsg || '' })
-          );
-          break;
-        }
-        case 'host-tunnel-data': {
-          if (!peer.isLoopback) return;
-          hostBridge.writeTargetTcp(msg.connId, Buffer.from(msg.dataBase64 || '', 'base64'));
-          break;
-        }
-        case 'host-tunnel-close': {
-          if (!peer.isLoopback) return;
-          hostBridge.closeTargetTcp(msg.connId);
-          break;
-        }
-        case 'ctrl-tunnel-start': {
-          if (!peer.isLoopback) return;
-          hostBridge
-            .startLocalTunnelListener(
-              msg.ruleId,
-              msg.listenPort,
-              msg.targetHost,
-              msg.targetPort,
-              (connId, targetHost, targetPort) =>
-                safeSend(ws, { type: 'ctrl-tunnel-open', ruleId: msg.ruleId, connId, targetHost, targetPort }),
-              (connId, buf) =>
-                safeSend(ws, { type: 'ctrl-tunnel-data', connId, dataBase64: buf.toString('base64') }),
-              (connId) => safeSend(ws, { type: 'ctrl-tunnel-close', connId })
-            )
-            .then((info) => safeSend(ws, { type: 'ctrl-tunnel-started', ...info }))
-            .catch((err) => safeSend(ws, { type: 'ctrl-tunnel-error', ruleId: msg.ruleId, error: err.message }));
-          break;
-        }
-        case 'ctrl-tunnel-stop': {
-          if (!peer.isLoopback) return;
-          hostBridge.stopLocalTunnelListener(msg.ruleId);
-          break;
-        }
-        case 'ctrl-tunnel-data': {
-          if (!peer.isLoopback) return;
-          hostBridge.writeLocalTunnelClient(msg.connId, Buffer.from(msg.dataBase64 || '', 'base64'));
-          break;
-        }
-        case 'ctrl-tunnel-close': {
-          if (!peer.isLoopback) return;
-          hostBridge.closeLocalTunnelClient(msg.connId);
-          break;
-        }
-      }
-    });
-
+    const authTimeout = setTimeout(() => { if (!peer.authenticated) ws.close(1008); }, 15000);
+    authTimeout.unref();
+    ws.on('message', (raw) => receive(peer, raw));
+    ws.on('pong', () => { peer.alive = true; });
     ws.on('close', () => {
-      peers.delete(peerId);
-      if (peer.deviceId && hosts.get(peer.deviceId)?.peerId === peerId) {
+      clearTimeout(authTimeout);
+      peers.delete(peer);
+      if (hosts.get(peer.deviceId) === peer) {
         hosts.delete(peer.deviceId);
-        broadcastPeersList();
+        listPeers();
       }
-      for (const [sid, sess] of sessions.entries()) {
-        if (sess.ctrlPeerId === peerId || sess.hostPeerId === peerId) {
-          purgeBatonsForSession(sid);
-          const otherId = peerId === sess.ctrlPeerId ? sess.hostPeerId : sess.ctrlPeerId;
-          const other = peers.get(otherId);
-          if (other) safeSend(other.ws, { type: 'session-ended', sessionId: sid });
-          sessions.delete(sid);
+      for (const [code, invitation] of batons) {
+        if (invitation.target === peer) batons.delete(code);
+      }
+      for (const session of sessions.values()) {
+        if (peer === session.host || peer === session.controller) {
+          route(peer, { type: 'end-session', sessionId: session.id });
         }
       }
     });
   });
 
-  function listenOnPort(portToTry, allowIncrement) {
+  let heartbeat;
+  function listen(startPort, allowIncrement) {
     return new Promise((resolve, reject) => {
-      const onErr = (err) => {
-        if (allowIncrement && err.code === 'EADDRINUSE' && portToTry > 0 && portToTry < preferredPort + 20) {
-          server.removeListener('error', onErr);
-          resolve(listenOnPort(portToTry + 1, true));
-        } else {
-          reject(err);
-        }
+      const onError = (err) => {
+        server.removeListener('listening', onListening);
+        if (allowIncrement && err.code === 'EADDRINUSE' && startPort < port + 20) {
+          resolve(listen(startPort + 1, true));
+        } else reject(err);
       };
-      server.once('error', onErr);
-      server.listen(portToTry, '0.0.0.0', () => {
-        server.removeListener('error', onErr);
-        const addr = server.address();
-        const activePort = addr && typeof addr === 'object' ? addr.port : portToTry;
-        const lanUrls = getLanIpv4List().map((ip) => `http://${ip}:${activePort}`);
-        resolve({ port: activePort, lanUrls });
-      });
+      const onListening = () => {
+        server.removeListener('error', onError);
+        heartbeat = setInterval(() => {
+          for (const p of peers) {
+            if (!p.alive) p.ws.close(1001);
+            else { p.alive = false; p.ws.ping(); }
+          }
+        }, 25000);
+        heartbeat.unref();
+        resolve({ port: server.address().port, bind, lanUrls: [] });
+      };
+      server.once('error', onError).once('listening', onListening);
+      server.listen(startPort, bind);
     });
   }
 
   return {
-    server,
-    wss,
-    hostBridge,
-    updater,
-    start(allowIncrement = false) {
-      return listenOnPort(preferredPort, allowIncrement).then((info) => {
-        if (options.autoCheckOnStart !== false && updater.prefs.autoCheck) {
-          const t = setTimeout(() => { updater.checkForUpdate().catch(() => {}); }, 2500);
-          if (t.unref) t.unref();
-        }
-        return info;
-      });
-    },
+    server, wss,
+    start: (allowIncrement = false) => listen(port, allowIncrement),
     async stop() {
+      clearInterval(heartbeat);
       wss.closeAll();
-      await hostBridge.dispose();
-      await new Promise((r) => server.close(() => r()));
+      await new Promise((resolve) => server.close(resolve));
     }
   };
 }
 
 if (require.main === module) {
   const srv = createSignalingServer();
-  srv.start(false).then((info) => {
-    console.log(`[WaterTube Signaling] Listening on http://0.0.0.0:${info.port}`);
-    if (info.lanUrls.length) {
-      console.log(`[WaterTube Signaling] LAN URLs: ${info.lanUrls.join(', ')}`);
-    }
-    if (process.env.SIGNAL_TOKEN) {
-      console.log('[WaterTube Signaling] Token authentication enabled.');
-    }
+  srv.start().then(({ bind, port }) => {
+    const scheme = process.env.TLS_CERT_FILE ? 'wss://' : 'ws://';
+    console.log('[WaterTube] Signaling listening on ' + scheme + bind + ':' + port + '/ws');
+    if (!process.env.SIGNAL_TOKEN) console.warn('Local use only. Set SIGNAL_TOKEN before proxying to this server.');
   });
 }
 

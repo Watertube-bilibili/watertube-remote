@@ -1,4 +1,4 @@
-name: Build, Test & Release All Platforms
+name: Build WaterTube Remote controllers and standalone server
 
 on:
   push:
@@ -9,9 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: pages-and-release
@@ -25,24 +23,31 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build Windows Native Helper & Installers
+      - name: Build native desktop, installer and standalone server
         run: npm run pack
       - name: Run Automated Test Suite
         run: npm test
+      - name: Exercise WebRTC transport and backpressure
+        run: npm run test:peer
       - name: Smoke Test Silent Windows Setup Installer
         run: |
           $tmpDir = Join-Path $env:RUNNER_TEMP "wt-install-test"
-          Start-Process -FilePath ".\dist\WaterTube-Remote-Win64-Setup.exe" -ArgumentList "--silent", "--dir=$tmpDir" -Wait
-          $installed = Join-Path $tmpDir "WaterTubeRemote.exe"
-          if (-not (Test-Path $installed)) { throw "Silent install verification failed" }
-          Write-Output "Verified silent install: $installed"
+          $setup = Start-Process -FilePath ".\dist\WaterTube-Remote-Win64-Setup.exe" -ArgumentList "--silent", ('--dir="{0}"' -f $tmpDir) -WindowStyle Hidden -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Silent installation failed" }
+          foreach ($item in 'WaterTubeRemote.exe','Uninstall.exe','datachannel.dll','licenses\libdatachannel\LICENSE','assets\icon.ico') {
+            if (-not (Test-Path -LiteralPath (Join-Path $tmpDir $item))) { throw "Missing installed file $item" }
+          }
+          $test = Start-Process -FilePath (Join-Path $tmpDir "WaterTubeRemote.exe") -ArgumentList "--self-test" -WindowStyle Hidden -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Installed desktop self-test failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installers
           path: |
             dist/WaterTube-Remote-Win64-Setup.exe
             dist/WaterTube-Remote-Win64-Portable.zip
+            dist/WaterTube-Remote-Web.zip
             dist/WaterTube-Server-Standalone.zip
+            dist/SHA256SUMS.txt
 
   macos-test-and-pack:
     runs-on: macos-latest
@@ -51,19 +56,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build macOS App Bundle (.dmg & .zip)
+      - name: Build both macOS controllers and server (.dmg & .zip)
         run: |
           chmod +x macos/build-macos-app.sh
           bash macos/build-macos-app.sh
-          hdiutil verify dist/WaterTube-Remote-macOS.dmg
+          hdiutil verify dist/WaterTube-Server-macOS.dmg
       - name: Run Automated Test Suite
         run: npm test
       - uses: actions/upload-artifact@v4
         with:
           name: macos-installers
           path: |
-            dist/WaterTube-Remote-macOS.dmg
-            dist/WaterTube-Remote-macOS.zip
+            dist/WaterTube-Remote-macOS-arm64.zip
+            dist/WaterTube-Remote-macOS-x64.zip
+            dist/WaterTube-Server-macOS.dmg
+            dist/WaterTube-Server-macOS.zip
 
   linux-and-android-pack:
     runs-on: ubuntu-latest
@@ -82,62 +89,44 @@ jobs:
         run: |
           chmod +x linux/build-linux.sh
           bash linux/build-linux.sh
-      - name: Build & Sign Android APK
-        run: |
-          set -euo pipefail
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          PLATFORM_JAR=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -n 1)/android.jar
-          echo "Using build-tools: $BUILD_TOOLS"
-          echo "Using platform: $PLATFORM_JAR"
-
-          mkdir -p build/gen build/classes build/dex build/assets/public dist
-          cp -r public/* build/assets/public/
-          cp icon.svg build/assets/public/icon.svg
-
-          "$BUILD_TOOLS/aapt2" compile --dir android/res -o build/res.zip
-          "$BUILD_TOOLS/aapt2" link \
-            -o build/unaligned.apk \
-            -I "$PLATFORM_JAR" \
-            --manifest android/AndroidManifest.xml \
-            --java build/gen \
-            -A build/assets \
-            build/res.zip
-
-          javac --release 11 -cp "$PLATFORM_JAR" -d build/classes \
-            android/java/com/watertube/remote/MainActivity.java \
-            build/gen/com/watertube/remote/R.java
-
-          "$BUILD_TOOLS/d8" --lib "$PLATFORM_JAR" --output build/dex $(find build/classes -name '*.class')
-          (cd build/dex && zip -q ../unaligned.apk classes.dex)
-
-          "$BUILD_TOOLS/zipalign" -p -f 4 build/unaligned.apk build/aligned.apk
-
-          keytool -genkeypair -v \
-            -keystore build/release.jks \
-            -alias watertube \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass watertube123 -keypass watertube123 \
-            -dname "CN=WaterTube Remote,O=WaterTube,C=CN"
-
-          "$BUILD_TOOLS/apksigner" sign \
-            --ks build/release.jks \
-            --ks-pass pass:watertube123 \
-            --key-pass pass:watertube123 \
-            --ks-key-alias watertube \
-            --out dist/WaterTube-Remote-Android.apk \
-            build/aligned.apk
-
-          "$BUILD_TOOLS/apksigner" verify dist/WaterTube-Remote-Android.apk
-          ls -lh dist/WaterTube-Remote-Android.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-android-installers
+          name: linux-installers
           path: |
-            dist/WaterTube-Remote-Android.apk
-            dist/WaterTube-Remote-Linux-x64.tar.gz
-            dist/watertube-remote_1.0.0_all.deb
+            dist/WaterTube-Server-Linux.tar.gz
+            dist/watertube-server_*_all.deb
+      - name: Build and verify Android controller
+        env:
+          WT_ANDROID_KEYSTORE_B64: ${{ secrets.WT_ANDROID_KEYSTORE_B64 }}
+          WT_ANDROID_ALIAS: ${{ secrets.WT_ANDROID_ALIAS }}
+          WT_ANDROID_STOREPASS: ${{ secrets.WT_ANDROID_STOREPASS }}
+          WT_ANDROID_KEYPASS: ${{ secrets.WT_ANDROID_KEYPASS }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" || ! -f "$ANDROID_HOME/build-tools/36.0.0/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          fi
+          if [[ -n "$WT_ANDROID_KEYSTORE_B64" ]]; then
+            umask 077
+            export WT_ANDROID_KEYSTORE="$RUNNER_TEMP/watertube-android.p12"
+            trap 'rm -f -- "$WT_ANDROID_KEYSTORE"' EXIT
+            printf '%s' "$WT_ANDROID_KEYSTORE_B64" | base64 --decode > "$WT_ANDROID_KEYSTORE"
+            unset WT_ANDROID_KEYSTORE_B64
+            node scripts/build-android.js
+          else
+            node scripts/build-android.js --test-key
+          fi
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('dist/WaterTube-Remote-Android.apk') != ''
+        with:
+          name: android-installers
+          path: dist/WaterTube-Remote-Android.apk
 
   deploy-pages:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment:
@@ -145,34 +134,42 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Prepare Pages public dir
-        run: cp icon.svg public/icon.svg
+      - name: Prepare only the bundled web controller assets
+        run: node scripts/build-packages.js --stage-web dist/pages
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: 'public'
+          path: 'dist/pages'
       - id: deployment
         uses: actions/deploy-pages@v4
 
   publish-release:
+    permissions:
+      contents: write
     needs: [windows-test-and-pack, macos-test-and-pack, linux-and-android-pack]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: '*-installers'
           path: release-assets
           merge-multiple: true
       - name: Publish All Installers to GitHub Release
         env:
+          GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          (cd release-assets && sha256sum --check SHA256SUMS.txt)
+          (cd release-assets && sha256sum WaterTube-Server-* watertube-server_* WaterTube-Remote-* > SHA256SUMS.txt)
           ls -lh release-assets/
+          android=""
+          if [[ -f release-assets/WaterTube-Remote-Android.apk ]]; then android="另含 Android 控制端 APK。"; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           else
             gh release create "$TAG" release-assets/* \
               --title "WaterTube Remote $TAG" \
-              --notes "WaterTube Remote $TAG 全平台安装包（Windows Setup EXE / 绿色版 + macOS DMG/ZIP + Android APK + Linux DEB/TAR.GZ + 独立服务端）"
+              --notes "水管远控 $TAG 提供 Windows x64 原生桌面端安装包和便携版。Mac 和 Web 仅作控制端。$android Mac 版未进行 Apple 公证。跨网络连接支持 WebRTC 和可选 TURN，Windows 双端另支持 TCP 中继。独立信令服务包以 WaterTube-Server 命名。下载后可使用 SHA256SUMS.txt 校验文件。"
           fi

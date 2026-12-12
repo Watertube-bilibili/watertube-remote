@@ -11,6 +11,9 @@ class TinyWebSocket extends EventEmitter {
     this._buf = Buffer.alloc(0);
     this._fragments = [];
     this._fragmentOpcode = 0;
+    this._fragmentBytes = 0;
+    this.maxMessageBytes = 128 * 1024;
+    this.allowBinary = false;
 
     socket.on('data', (chunk) => this._onData(chunk));
     socket.on('close', () => {
@@ -19,19 +22,21 @@ class TinyWebSocket extends EventEmitter {
         this.emit('close', 1006, '');
       }
     });
-    socket.on('error', (err) => {
-      this.emit('error', err);
-    });
+    socket.on('end', () => socket.end());
+    socket.on('error', () => socket.destroy());
   }
 
   _onData(chunk) {
     this._buf = Buffer.concat([this._buf, chunk]);
-    while (this._buf.length >= 2) {
+    while (this.readyState === 1 && this._buf.length >= 2) {
       const b0 = this._buf[0];
       const b1 = this._buf[1];
       const fin = (b0 & 0x80) !== 0;
       const opcode = b0 & 0x0f;
       const masked = (b1 & 0x80) !== 0;
+      if (!masked || (b0 & 0x70) || ![0, 1, 2, 8, 9, 10].includes(opcode)) return this.close(1002);
+      if (opcode === 2 && !this.allowBinary) return this.close(1003);
+      if (opcode < 8 && (opcode === 0) !== Boolean(this._fragmentOpcode)) return this.close(1002);
       let len = b1 & 0x7f;
       let offset = 2;
 
@@ -47,18 +52,15 @@ class TinyWebSocket extends EventEmitter {
         offset = 10;
       }
 
-      const maskLen = masked ? 4 : 0;
-      if (this._buf.length < offset + maskLen + len) return;
-
-      let payload = Buffer.from(this._buf.subarray(offset + maskLen, offset + maskLen + len));
-      if (masked) {
-        const mask = this._buf.subarray(offset, offset + 4);
-        for (let i = 0; i < payload.length; i++) {
-          payload[i] ^= mask[i & 3];
-        }
+      if (opcode >= 8 && (!fin || len > 125)) return this.close(1002);
+      if (len + this._fragmentBytes > this.maxMessageBytes || this._fragments.length >= 1024) {
+        return this.close(1009);
       }
-
-      this._buf = this._buf.subarray(offset + maskLen + len);
+      const start = offset + 4;
+      if (this._buf.length < start + len) return;
+      const payload = Buffer.from(this._buf.subarray(start, start + len));
+      for (let i = 0; i < len; i++) payload[i] ^= this._buf[offset + (i & 3)];
+      this._buf = this._buf.subarray(start + len);
       this._handleFrame(fin, opcode, payload);
     }
   }
@@ -88,11 +90,13 @@ class TinyWebSocket extends EventEmitter {
     if (opcode === 0x0) {
       // Continuation
       this._fragments.push(payload);
+      this._fragmentBytes += payload.length;
       if (fin) {
         const full = Buffer.concat(this._fragments);
         const origOpcode = this._fragmentOpcode;
         this._fragments = [];
         this._fragmentOpcode = 0;
+        this._fragmentBytes = 0;
         this._emitMessage(origOpcode, full);
       }
       return;
@@ -101,6 +105,7 @@ class TinyWebSocket extends EventEmitter {
     if (!fin) {
       this._fragmentOpcode = opcode;
       this._fragments = [payload];
+      this._fragmentBytes = payload.length;
       return;
     }
 
@@ -117,6 +122,10 @@ class TinyWebSocket extends EventEmitter {
 
   _sendFrame(opcode, data) {
     if (this.readyState !== 1 || this.socket.destroyed) return;
+    if (this.socket.writableLength > 4 * 1024 * 1024) {
+      this.socket.destroy();
+      return;
+    }
     const payload = Buffer.isBuffer(data) ? data : Buffer.from(String(data), 'utf8');
     const len = payload.length;
     let header;
@@ -137,13 +146,13 @@ class TinyWebSocket extends EventEmitter {
       header.writeUInt32BE(len >>> 0, 6);
     }
     try {
-      this.socket.write(Buffer.concat([header, payload]));
-    } catch {}
+      return this.socket.write(Buffer.concat([header, payload]));
+    } catch { this.socket.destroy(); }
   }
 
   send(data) {
     const isBinary = Buffer.isBuffer(data);
-    this._sendFrame(isBinary ? 0x2 : 0x1, data);
+    return this._sendFrame(isBinary ? 0x2 : 0x1, data);
   }
 
   ping(data = Buffer.alloc(0)) {
@@ -152,8 +161,7 @@ class TinyWebSocket extends EventEmitter {
 
   close(code = 1000, reason = '') {
     if (this.readyState >= 2) return;
-    this.readyState = 2;
-    const reasonBuf = Buffer.from(reason, 'utf8');
+    const reasonBuf = Buffer.from(reason, 'utf8').subarray(0, 123);
     const payload = Buffer.alloc(2 + reasonBuf.length);
     payload.writeUInt16BE(code, 0);
     reasonBuf.copy(payload, 2);
@@ -161,27 +169,33 @@ class TinyWebSocket extends EventEmitter {
     this.readyState = 3;
     try {
       this.socket.end();
+      this.socket.setTimeout(2000, () => this.socket.destroy());
     } catch {}
     this.emit('close', code, reason);
   }
 }
 
 class TinyWebSocketServer extends EventEmitter {
-  constructor(httpServer, pathMatch = '/ws') {
+  constructor(httpServer, pathMatch = '/ws', allowUpgrade = () => true) {
     super();
-    this.pathMatch = pathMatch;
+    this.paths = new Set(Array.isArray(pathMatch) ? pathMatch : [pathMatch]);
     this.clients = new Set();
 
     httpServer.on('upgrade', (req, socket, head) => {
-      const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
-      if (parsedUrl.pathname !== this.pathMatch) {
+      let parsedUrl;
+      try { parsedUrl = new URL(req.url || '/', 'http://localhost'); }
+      catch { return socket.destroy(); }
+      if (!this.paths.has(parsedUrl.pathname)) {
         socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
         socket.destroy();
         return;
       }
 
       const key = req.headers['sec-websocket-key'];
-      if (!key) {
+      if (!/^[A-Za-z0-9+/]{22}==$/.test(key || '') ||
+          req.headers.upgrade?.toLowerCase() !== 'websocket' ||
+          req.headers['sec-websocket-version'] !== '13' ||
+          req.method !== 'GET' || !allowUpgrade(req)) {
         socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
         socket.destroy();
         return;
@@ -202,10 +216,8 @@ class TinyWebSocketServer extends EventEmitter {
       const ws = new TinyWebSocket(socket);
       this.clients.add(ws);
       ws.on('close', () => this.clients.delete(ws));
-      if (head && head.length > 0) {
-        ws._onData(head);
-      }
       this.emit('connection', ws, req, parsedUrl);
+      if (head?.length) ws._onData(head);
     });
   }
 

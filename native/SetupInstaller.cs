@@ -1,11 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -28,15 +28,19 @@ namespace WaterTubeSetup
         private readonly CheckBox _desktopCheck;
         private readonly CheckBox _startMenuCheck;
         private readonly CheckBox _launchCheck;
+        private readonly double _payloadMb;
 
         public InstallerForm()
         {
-            Text = "WaterTube Remote v1.2.0 安装向导";
+            Text = "安装水管远控 · WaterTube Remote " + Program.Version;
+            _payloadMb = Program.GetPayloadSize() / (1024.0 * 1024.0);
+            bool vcReady = Program.HasVisualCpp();
+            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             ClientSize = new Size(560, 380);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.FromArgb(238, 244, 255);
+            BackColor = Color.FromArgb(244, 247, 252);
             Font = new Font("Microsoft YaHei UI", 9.5f);
 
             var headerPanel = new Panel
@@ -48,7 +52,7 @@ namespace WaterTubeSetup
 
             var title = new Label
             {
-                Text = "安装 WaterTube Remote",
+                Text = "水管远控    WaterTube Remote",
                 Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(11, 19, 36),
                 Location = new Point(24, 14),
@@ -56,7 +60,7 @@ namespace WaterTubeSetup
             };
             var subtitle = new Label
             {
-                Text = "纯原生轻量远控 · 零 WebView · 液态玻璃 · Win7/10/11 & Ultra File",
+                Text = "Windows x64     /     v" + Program.Version + "     /     WebRTC 直连与中继",
                 Font = new Font("Microsoft YaHei UI", 9f),
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Location = new Point(26, 44),
@@ -120,20 +124,30 @@ namespace WaterTubeSetup
 
             _launchCheck = new CheckBox
             {
-                Text = "安装完成后立即启动 WaterTube Remote（托盘驻留）",
-                Checked = true,
+                Text = "安装完成后启动水管远控",
+                Checked = vcReady,
+                Enabled = vcReady,
                 Location = new Point(24, 224),
                 Size = new Size(440, 26)
             };
 
             _statusLabel = new Label
             {
-                Text = "准备就绪，请确认安装路径后点击“立即安装”。",
+                Text = vcReady ? "准备就绪" : "运行前请先安装 Microsoft Visual C++ x64 运行库。",
                 Location = new Point(24, 264),
-                Size = new Size(512, 22),
+                Size = new Size(386, 26),
                 Font = new Font("Microsoft YaHei UI", 9f),
                 ForeColor = Color.FromArgb(51, 65, 85)
             };
+
+            var vcLink = new LinkLabel
+            {
+                Text = "下载运行库",
+                Location = new Point(424, 264),
+                AutoSize = true,
+                Visible = !vcReady
+            };
+            vcLink.LinkClicked += (s, e) => Process.Start("https://aka.ms/vs/17/release/vc_redist.x64.exe");
 
             _bar = new ProgressBar
             {
@@ -171,7 +185,7 @@ namespace WaterTubeSetup
             Controls.AddRange(new Control[]
             {
                 headerPanel, dirLabel, _dirBox, _browseBtn, _spaceLabel,
-                _desktopCheck, _startMenuCheck, _launchCheck,
+                _desktopCheck, _startMenuCheck, _launchCheck, vcLink,
                 _statusLabel, _bar, cancelBtn, _installBtn
             });
 
@@ -186,7 +200,7 @@ namespace WaterTubeSetup
                 dlg.SelectedPath = _dirBox.Text.Trim();
                 if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
                 {
-                    string p = dlg.SelectedPath.TrimEnd('\\');
+                    string p = dlg.SelectedPath;
                     if (!p.EndsWith("WaterTubeRemote", StringComparison.OrdinalIgnoreCase))
                     {
                         p = Path.Combine(p, "WaterTubeRemote");
@@ -203,11 +217,11 @@ namespace WaterTubeSetup
                 string root = Path.GetPathRoot(Path.GetFullPath(_dirBox.Text.Trim()));
                 var di = new DriveInfo(root);
                 double freeGb = di.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0);
-                _spaceLabel.Text = string.Format("所需磁盘空间：约 0.4 MB  |  目标磁盘 ({0}) 可用空间：{1:F2} GB", root, freeGb);
+                _spaceLabel.Text = string.Format("安装大小约 {0:F1} MB     ·     {1} 可用空间 {2:F1} GB", _payloadMb, root, freeGb);
             }
             catch
             {
-                _spaceLabel.Text = "所需磁盘空间：约 0.4 MB（请输入有效本地路径）";
+                _spaceLabel.Text = "请选择本地安装目录。";
             }
         }
 
@@ -225,11 +239,11 @@ namespace WaterTubeSetup
             _dirBox.Enabled = false;
             _bar.Value = 35;
             _statusLabel.Text = "正在写入文件与注册快捷方式…";
-            Application.DoEvents();
+            Refresh();
 
             try
             {
-                Program.PerformInstall(targetDir, _desktopCheck.Checked, _startMenuCheck.Checked);
+                targetDir = Program.PerformInstall(targetDir, _desktopCheck.Checked, _startMenuCheck.Checked, false);
                 _bar.Value = 100;
                 _statusLabel.Text = "安装完成！";
                 if (_launchCheck.Checked)
@@ -255,144 +269,285 @@ namespace WaterTubeSetup
 
     static class Program
     {
+        internal const string Registration = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WaterTubeRemote";
+        internal static readonly string Version = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+
+        internal static bool HasVisualCpp()
+        {
+            foreach (string name in new string[] { "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll" })
+                if (!File.Exists(Path.Combine(Environment.SystemDirectory, name))) return false;
+            return true;
+        }
+
+        internal static string InstalledDirectory()
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(Registration))
+                return key == null ? "" : Convert.ToString(key.GetValue("InstallLocation"));
+        }
+
         public static string GetSmartDefaultInstallDir()
         {
-            try
-            {
-                var d = new DriveInfo("D:\\");
-                if (d.IsReady && d.AvailableFreeSpace > 512L * 1024L * 1024L)
-                {
-                    return @"D:\WaterTubeRemote";
-                }
-            }
-            catch { }
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Programs", "WaterTubeRemote"
-            );
+            string current = InstalledDirectory();
+            if (!string.IsNullOrWhiteSpace(current) && File.Exists(Path.Combine(current, "WaterTubeRemote.exe")))
+                return current;
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs", "WaterTubeRemote");
         }
 
         [STAThread]
-        static void Main(string[] args)
+        static int Main(string[] args)
         {
             try { NativeMethods.SetProcessDPIAware(); } catch { }
-
-            bool silent = false;
-            bool createShortcuts = false;
+            bool silent = false, shortcuts = false, extractOnly = false;
             string customDir = null;
             foreach (var a in args)
             {
                 if (a == "--silent") silent = true;
-                else if (a == "--shortcuts") createShortcuts = true;
+                else if (a == "--shortcuts") shortcuts = true;
+                else if (a == "--extract-only") extractOnly = true;
                 else if (a.StartsWith("--dir=", StringComparison.OrdinalIgnoreCase))
-                {
                     customDir = a.Substring(6).Trim('"');
-                }
+                else return 2;
             }
-
-            if (silent)
+            if (silent || extractOnly)
             {
-                PerformInstall(customDir ?? GetSmartDefaultInstallDir(), createShortcuts, createShortcuts);
-                return;
+                if (extractOnly && (string.IsNullOrWhiteSpace(customDir) || shortcuts)) return 2;
+                try
+                {
+                    PerformInstall(customDir ?? GetSmartDefaultInstallDir(), shortcuts, shortcuts, extractOnly);
+                    return 0;
+                }
+                catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
             }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new InstallerForm());
+            return 0;
         }
 
-        public static void PerformInstall(string installDir, bool createDesktopShortcut, bool createStartMenuShortcut)
+        internal static string NormalizeRoot(string directory)
         {
-            Directory.CreateDirectory(installDir);
-            string tempZip = Path.Combine(Path.GetTempPath(), "watertube-payload-" + Guid.NewGuid().ToString("N") + ".zip");
+            if (string.IsNullOrWhiteSpace(directory)) throw new IOException("请选择本地安装目录。");
+            string root = Path.GetFullPath(directory.Trim());
+            if (root.StartsWith(@"\\") || root.Length <= Path.GetPathRoot(root).Length)
+                throw new IOException("请使用本机磁盘中的单独文件夹。");
+            root = root.TrimEnd(Path.DirectorySeparatorChar);
+            CheckLocalPath(root);
+            return root;
+        }
+
+        static void CheckLocalPath(string path)
+        {
+            if ((Directory.Exists(path) || File.Exists(path)) &&
+                (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("安装文件路径不能是链接或重定向目录。");
+        }
+
+        internal static string PayloadPath(string root, string relative)
+        {
+            if (Path.IsPathRooted(relative) || relative.Contains(":")) throw new IOException("文件路径无效。");
+            string path = Path.GetFullPath(Path.Combine(root, relative));
+            if (!path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("文件超出安装目录。");
+            for (string p = path; p.Length > root.Length; p = Path.GetDirectoryName(p))
+                CheckLocalPath(p);
+            return path;
+        }
+
+        static Stream Resource(string name)
+        {
+            var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
+            if (stream == null) throw new InvalidDataException("缺少安装资源 " + name);
+            return stream;
+        }
+
+        public static long GetPayloadSize()
+        {
+            long bytes;
+            using (var uninstaller = Resource("Uninstall.exe")) bytes = uninstaller.Length;
+            using (var zip = new ZipArchive(Resource("Payload.zip"), ZipArchiveMode.Read))
+                foreach (var entry in zip.Entries) bytes += entry.Length;
+            return bytes;
+        }
+
+        static void WritePayloadFile(string path, Stream source, bool upgrade)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            string pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                using (var res = Assembly.GetExecutingAssembly().GetManifestResourceStream("Payload.zip"))
-                {
-                    if (res == null) throw new InvalidOperationException("安装包载荷丢失");
-                    using (var fs = File.Create(tempZip)) res.CopyTo(fs);
-                }
-                using (var archive = ZipFile.OpenRead(tempZip))
-                {
-                    foreach (var entry in archive.Entries)
-                    {
-                        string destPath = Path.GetFullPath(Path.Combine(installDir, entry.FullName));
-                        if (!destPath.StartsWith(Path.GetFullPath(installDir), StringComparison.OrdinalIgnoreCase)) continue;
-                        if (string.IsNullOrEmpty(entry.Name))
-                        {
-                            Directory.CreateDirectory(destPath);
-                        }
-                        else
-                        {
-                            Directory.CreateDirectory(Path.GetDirectoryName(destPath));
-                            entry.ExtractToFile(destPath, true);
-                        }
-                    }
-                }
+                using (var file = new FileStream(pending, FileMode.CreateNew, FileAccess.Write)) source.CopyTo(file);
+                if (upgrade && File.Exists(path)) File.Replace(pending, path, null);
+                else File.Move(pending, path);
             }
             finally
             {
-                if (File.Exists(tempZip)) try { File.Delete(tempZip); } catch { }
+                if (File.Exists(pending)) File.Delete(pending);
             }
-
-            string targetExe = Path.Combine(installDir, "WaterTubeRemote.exe");
-            string iconPath = Path.Combine(installDir, "assets", "icon.ico");
-            string uninstallBat = Path.Combine(installDir, "uninstall.bat");
-
-            string desktopLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "WaterTube Remote.lnk");
-            string startDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "WaterTube Remote");
-            string startLnk = Path.Combine(startDir, "WaterTube Remote.lnk");
-
-            if (createDesktopShortcut) CreateShortcut(desktopLnk, targetExe, installDir, iconPath);
-            if (createStartMenuShortcut)
-            {
-                Directory.CreateDirectory(startDir);
-                CreateShortcut(startLnk, targetExe, installDir, iconPath);
-            }
-
-            string batContent =
-                "@echo off\r\n" +
-                "taskkill /F /IM WaterTubeRemote.exe >nul 2>&1\r\n" +
-                "taskkill /F /IM WaterTubeHost.exe >nul 2>&1\r\n" +
-                "del /F /Q \"" + desktopLnk + "\" >nul 2>&1\r\n" +
-                "rmdir /S /Q \"" + startDir + "\" >nul 2>&1\r\n" +
-                "reg delete \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WaterTubeRemote\" /f >nul 2>&1\r\n" +
-                "reg delete \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\" /v WaterTubeRemote /f >nul 2>&1\r\n" +
-                "cd /d \"%TEMP%\"\r\n" +
-                "rmdir /S /Q \"" + installDir + "\"\r\n";
-            File.WriteAllText(uninstallBat, batContent, Encoding.Default);
-
-            try
-            {
-                using (var reg = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\WaterTubeRemote"))
-                {
-                    if (reg != null)
-                    {
-                        reg.SetValue("DisplayName", "WaterTube Remote");
-                        reg.SetValue("DisplayVersion", "1.2.0");
-                        reg.SetValue("Publisher", "WaterTube");
-                        reg.SetValue("InstallLocation", installDir);
-                        reg.SetValue("DisplayIcon", iconPath);
-                        reg.SetValue("UninstallString", "\"" + uninstallBat + "\"");
-                        reg.SetValue("NoModify", 1);
-                        reg.SetValue("NoRepair", 1);
-                    }
-                }
-            }
-            catch { }
         }
 
-        static void CreateShortcut(string shortcutPath, string targetPath, string workingDir, string iconPath)
+        public static string PerformInstall(string directory, bool desktop, bool start, bool extractOnly)
         {
+            string root = NormalizeRoot(directory);
+            string exe = PayloadPath(root, "WaterTubeRemote.exe");
+            string uninstaller = PayloadPath(root, "Uninstall.exe");
+            bool upgrade = !extractOnly && File.Exists(exe);
+            if (upgrade) EnsureClosed(exe);
+            if (!upgrade && !extractOnly && File.Exists(uninstaller))
+                throw new IOException("目标目录已有其他卸载程序，请选择独立的空文件夹。");
+            Directory.CreateDirectory(root);
+            using (var zip = new ZipArchive(Resource("Payload.zip"), ZipArchiveMode.Read))
+            {
+                foreach (var entry in zip.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name)) continue;
+                    string dest = PayloadPath(root, entry.FullName);
+                    if (!upgrade && File.Exists(dest)) throw new IOException("目标文件已存在，请选择独立的空文件夹。");
+                }
+                foreach (var entry in zip.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name)) continue;
+                    using (var stream = entry.Open())
+                        WritePayloadFile(PayloadPath(root, entry.FullName), stream, upgrade);
+                }
+            }
+            if (extractOnly) return root;
+
+            using (var source = Resource("Uninstall.exe")) WritePayloadFile(uninstaller, source, upgrade);
+            if (desktop) Shortcut(DesktopLink, exe, false);
+            if (start) Shortcut(StartLink, exe, false);
+
+            using (var reg = Registry.CurrentUser.CreateSubKey(Registration))
+            {
+                // The old registered batch file erased the entire selected folder.
+                // Preserve it as inert text when upgrading that same installation.
+                string legacy = Path.Combine(root, "uninstall.bat");
+                if (upgrade && string.Equals(Convert.ToString(reg.GetValue("UninstallString")).Trim('"'),
+                    legacy, StringComparison.OrdinalIgnoreCase) && File.Exists(legacy) && !File.Exists(legacy + ".txt"))
+                {
+                    CheckLocalPath(legacy);
+                    File.Move(legacy, legacy + ".txt");
+                }
+                reg.SetValue("DisplayName", "水管远控 · WaterTube Remote");
+                reg.SetValue("DisplayVersion", Version);
+                reg.SetValue("Publisher", "WaterTube");
+                reg.SetValue("InstallLocation", root);
+                reg.SetValue("DisplayIcon", exe);
+                reg.SetValue("UninstallString", "\"" + uninstaller + "\"");
+                reg.SetValue("NoModify", 1);
+                reg.SetValue("NoRepair", 1);
+            }
+            return root;
+        }
+
+        internal static void EnsureClosed(string exe)
+        {
+            try { using (File.Open(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+            catch (IOException) { throw new IOException("请先退出正在运行的水管远控，包括系统托盘中的程序。"); }
+        }
+
+        internal static readonly string DesktopLink = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "WaterTube Remote.lnk");
+        internal static readonly string StartLink = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs), "WaterTube Remote", "WaterTube Remote.lnk");
+
+        internal static void Shortcut(string shortcutPath, string targetPath, bool remove)
+        {
+            if (remove && !File.Exists(shortcutPath)) return;
             Type shellType = Type.GetTypeFromProgID("WScript.Shell");
             if (shellType == null) return;
+            if (!remove) Directory.CreateDirectory(Path.GetDirectoryName(shortcutPath));
             dynamic shell = Activator.CreateInstance(shellType);
             dynamic shortcut = shell.CreateShortcut(shortcutPath);
+            if (remove)
+            {
+                if (string.Equals((string)shortcut.TargetPath, targetPath, StringComparison.OrdinalIgnoreCase))
+                    File.Delete(shortcutPath);
+                return;
+            }
             shortcut.TargetPath = targetPath;
-            shortcut.WorkingDirectory = workingDir;
-            if (File.Exists(iconPath)) shortcut.IconLocation = iconPath;
-            shortcut.Description = "WaterTube Remote — P2P 远程控制";
+            shortcut.WorkingDirectory = Path.GetDirectoryName(targetPath);
+            shortcut.IconLocation = targetPath + ",0";
+            shortcut.Description = "水管远控 · WaterTube Remote";
             shortcut.Save();
+        }
+    }
+
+    // Never remove the selected folder recursively. Only remove files listed in
+    // the signed-in user's installation and keep their settings and downloads.
+    static class Uninstaller
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            const string title = "卸载水管远控";
+            try
+            {
+                string root = Program.NormalizeRoot(Program.InstalledDirectory());
+                string original = Program.PayloadPath(root, "Uninstall.exe");
+                string exe = Program.PayloadPath(root, "WaterTubeRemote.exe");
+                if (args.Length == 0)
+                {
+                    if (!string.Equals(original, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)) return 2;
+                    if (MessageBox.Show("卸载 " + root + " 中的水管远控？\r\n个人设置和下载文件将保留。", title,
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                        return 0;
+                    if (File.Exists(exe)) Program.EnsureClosed(exe);
+                    // Run a temporary copy so the installed executable can be removed.
+                    string temp = Path.Combine(Path.GetTempPath(), "WaterTube-Uninstall-" + Guid.NewGuid().ToString("N") + ".exe");
+                    File.Copy(original, temp);
+                    Process.Start(new ProcessStartInfo {
+                        FileName = temp, Arguments = "--remove " + Process.GetCurrentProcess().Id, UseShellExecute = false
+                    });
+                    return 0;
+                }
+                int parentId;
+                if (args.Length != 2 || args[0] != "--remove" || !int.TryParse(args[1], out parentId) ||
+                    !string.Equals(Path.GetDirectoryName(Application.ExecutablePath), Path.GetTempPath().TrimEnd('\\'),
+                        StringComparison.OrdinalIgnoreCase)) return 2;
+                try { using (var parent = Process.GetProcessById(parentId)) parent.WaitForExit(5000); }
+                catch (ArgumentException) { /* already closed */ }
+                if (File.Exists(exe)) Program.EnsureClosed(exe);
+                var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("InstalledFiles")))
+                {
+                    string name;
+                    while ((name = reader.ReadLine()) != null)
+                    {
+                        if (name.Length == 0) continue;
+                        string file = Program.PayloadPath(root, name);
+                        if (File.Exists(file)) File.Delete(file);
+                        for (string dir = Path.GetDirectoryName(file); dir.Length > root.Length; dir = Path.GetDirectoryName(dir))
+                            directories.Add(dir);
+                    }
+                }
+                Program.Shortcut(Program.DesktopLink, exe, true);
+                Program.Shortcut(Program.StartLink, exe, true);
+                using (var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                {
+                    if (run != null && string.Equals(Convert.ToString(run.GetValue("WaterTubeRemote")).Trim('"'),
+                        exe, StringComparison.OrdinalIgnoreCase)) run.DeleteValue("WaterTubeRemote", false);
+                }
+                File.Delete(original);
+                Registry.CurrentUser.DeleteSubKey(Program.Registration, false);
+                var ordered = new List<string>(directories);
+                ordered.Sort((a, b) => b.Length.CompareTo(a.Length));
+                ordered.Add(Path.GetDirectoryName(Program.StartLink));
+                ordered.Add(root);
+                foreach (var dir in ordered)
+                {
+                    try { Directory.Delete(dir, false); }
+                    catch (IOException) { /* absent or still holds user files */ }
+                }
+                MessageBox.Show("水管远控已卸载。", title);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return 1;
+            }
         }
     }
 }

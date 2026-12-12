@@ -8,3 +8,14 @@ assets/
 dist/
 videos/
 *.log
+native/datachannel.dll
+native/licenses/libdatachannel/
+native/assets/
+native/data/
+*.p12
+*.pfx
+*.key
+*.dpapi
+server-profile.json
+.env
+__pycache__/
