@@ -92,8 +92,14 @@ p.error { color: var(--error); font-weight: 600 }
 dialog { width: min(92vw, 440px); color: var(--ink); padding-top: 16px; box-shadow: 0 15px 50px #00103826 }
 dialog::backdrop { background: #05153775 }
 #close-options, #close-pair { margin-left: auto }
-.pair-footer { display: flex; align-items: baseline; justify-content: space-between; gap: 8px }
-#manual { white-space: nowrap; min-height: 0; padding: 0; font-size: 14px }
+#manual {
+  display: flex; width: 100%; text-align: left; padding: 14px 20px; gap: 15px;
+  background: var(--soft); border: 1px solid var(--soft-line); border-radius: 16px;
+  margin-bottom: 18px; font-size: 17px;
+}
+#manual svg:first-child { color: white; background: var(--button); border-radius: 12px; width: 40px; height: 40px; padding: 7px }
+#manual svg:last-child { margin-left: auto }
+#manual small { margin-top: 2px; font-size: 13px }
 #pairing textarea { display: block; resize: vertical; padding: 10px; border-radius: 8px; width: 100%; border: 1px solid var(--line); background: var(--field); font: 14px/1.45 monospace; color: var(--ink) }
 #pairing .primary, #copy, #pairing p, #pairing .check { margin-top: 12px }
 #manual-note:empty { display: none }
@@ -103,20 +109,63 @@ fieldset { border: 0; padding: 0; margin-top: 17px; min-width: 0 }
 #qualities button[aria-pressed=true] { color: white; background: var(--button) }
 #quality-note { margin-top: 10px; min-height: 42px }
 #apply { margin: 24px 0 3px }
-#session { height: 100vh; height: 100dvh; display: flex; flex-direction: column; background: #070e1c; color: #eef4ff; user-select: none; -webkit-user-select: none }
+#session { position: fixed; inset: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; background: #070e1c; color: #eef4ff; user-select: none; -webkit-user-select: none }
 .bar { flex: none; display: flex; align-items: center; gap: 6px; background: #112039; padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left)) }
 .details { display: flex; align-items: center; gap: 12px; margin-right: auto; min-width: 0 }
 .details strong { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; max-width: 26vw }
 .details span { color: #a6c8ff; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums }
 #session button { color: #eef4ff; background: #203654; gap: 7px; font-size: 14px; min-height: 38px }
-#session button[aria-pressed=true] { background: var(--button) }
+#session button[aria-pressed=true], #session button[aria-expanded=true] { background: var(--button) }
 #session #end { background: #be2f50; margin-left: 5px }
-#stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center }
-#desktop { display: block; object-fit: contain; position: absolute; width: 100%; height: 100%; outline-offset: -2px; user-select: none; -webkit-touch-callout: none; touch-action: none }
+#stage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; overflow: hidden }
+#desktop { display: block; object-fit: contain; position: absolute; width: 100%; height: 100%; outline-offset: -2px; user-select: none; -webkit-touch-callout: none; touch-action: none; transform-origin: center }
 #frame-note { color: #d9e6ff }
-#keypad { flex: none; padding: 5px 5px max(6px, env(safe-area-inset-bottom)); background: #112039; touch-action: manipulation }
-#keypad div { display: flex; justify-content: center; gap: 4px; margin-top: 4px }
-#keypad button { padding: 0 2px; flex: 1; max-width: 64px; font-size: 13px; min-height: clamp(26px, 5vh, 42px); border-radius: 6px }
+#file-task {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  padding: 4px 10px; background: #142847; font-size: 14px;
+}
+#file-note { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+#file-progress { width: min(20vw, 240px); accent-color: #5791ff }
+#file-close { flex: none }
+#keypad {
+  flex: none; padding: 5px max(6px, env(safe-area-inset-right)) max(7px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  background: #112039; touch-action: manipulation; overflow: auto; max-height: 56%;
+}
+#keypad button { padding: 0 10px; min-height: 37px; font-size: 14px; border-radius: 8px; white-space: nowrap }
+.tray-head, #phone, .game-buttons, .touch-buttons, #key-modes {
+  display: flex; align-items: center; justify-content: center; gap: 6px; max-width: 940px; margin: auto;
+}
+.tray-head { justify-content: space-between }
+#touch-heading { margin-left: 5px; font-size: 15px }
+#key-modes { margin: 0; min-width: 0; overflow-x: auto; justify-content: start }
+#key-modes button[aria-pressed=false], #keypad #hide-keypad { color: #b3c7e5; background: transparent }
+.tray-panel { margin: 6px auto 0; max-width: 1050px }
+#keypad p { text-align: center; color: #bfcee4; margin: 6px 3px }
+#ime {
+  color-scheme: dark; background: #07152b; color: #fff; border: 1px solid #425a85; border-radius: 8px;
+  font-size: 16px; font-family: inherit; line-height: 1.4;
+  flex: 1; min-width: 0; height: 40px; resize: none; user-select: text; -webkit-user-select: text; padding: 8px 10px;
+}
+#ime::placeholder { color: #a9bddb; font-size: 14px }
+#pc-keys { overflow-x: auto; padding-bottom: 4px }
+.keyboard-layout {
+  min-width: 818px; display: grid; grid-template-columns: repeat(92, minmax(0, 1fr));
+  grid-template-rows: repeat(6, clamp(32px, 5.4vh, 46px));
+}
+#pc-keys button { padding: 0; min-width: 0; min-height: 0; margin: 2px; font-size: 12px; border-radius: 6px }
+#shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 5px }
+#shortcuts button { flex-direction: column; gap: 1px; padding: 5px 1px }
+#shortcuts span { color: #afc9ee; font-size: 12px; font-weight: 400 }
+.game-buttons { flex-wrap: wrap }
+#game-choice { color-scheme: dark; width: 92px; padding: 0 6px; height: 36px; color: #fff; background: #07152b; border-color: #4975ad }
+#game-overlay { position: absolute; inset: 0; pointer-events: none }
+#session #game-overlay button {
+  position: absolute; transform: translate(-50%, -50%); border-radius: 50%; touch-action: none;
+  pointer-events: auto; -webkit-touch-callout: none; background: #203654b8; border: 1px solid #c5dfff99;
+  width: clamp(42px, 11vw, 62px); aspect-ratio: 1; padding: 0; white-space: nowrap; font-size: 13px; text-shadow: 0 1px 3px #09101d;
+}
+#session #game-overlay button[aria-pressed=true], #session #game-overlay .selected { background: #215fea; border-color: #fff }
+#session #game-overlay.editing button { cursor: move; border-style: dashed; border-width: 2px }
 @media (hover:hover) {
   nav a:hover, aside button:hover, #refresh:enabled:hover, .device:enabled:hover { background: var(--field); color: var(--blue) }
   button:enabled:hover { filter: brightness(.96) }
@@ -146,6 +195,8 @@ fieldset { border: 0; padding: 0; margin-top: 17px; min-width: 0 }
   #status { font-size: 13px; gap: 6px }
   main { padding: 11px 15px max(20px, env(safe-area-inset-bottom)) }
   .panels { gap: 13px }
+  #manual { margin-bottom: 13px; padding: 10px 13px; font-size: 16px; gap: 12px }
+  #manual small { font-size: 12px }
   .panel { padding: 15px 19px; min-height: 0; border-radius: 17px }
   label { margin: 10px 0 5px }
   .action { padding-top: 18px }
@@ -156,12 +207,29 @@ fieldset { border: 0; padding: 0; margin-top: 17px; min-width: 0 }
   #empty { margin: 16px 0 10px }
   #devices { min-height: 118px }
   .bar { gap: 4px; padding-inline: max(env(safe-area-inset-left), 5px) max(env(safe-area-inset-right), 5px) }
-  #session button { padding-inline: 9px; min-height: 38px }
+  #session button { padding-inline: 7px; min-height: 38px }
+  .bar button { flex: none }
   #session #end { margin: 0 }
   #view span, #preferences svg { display: none }
   .details { flex-direction: column; align-items: start; gap: 2px }
   #peer-name { font-size: 13px; max-width: 26vw }
   #metrics { display: none }
+}
+@media (max-width: 480px) {
+  #keypad button { padding-inline: 6px; font-size: 13px }
+  #key-modes, .tray-head, .game-buttons { gap: 3px }
+  #key-modes button { padding-inline: 4px }
+  #game-choice { width: 80px }
+  .details { overflow: hidden }
+  #preferences span { display: none }
+  #preferences svg { display: block }
+  #metrics { display: none }
+}
+@media (max-width: 370px) {
+  .bar .details { display: none }
+  .bar { justify-content: space-between }
+  #key-modes button { font-size: 12px; padding-inline: 2px }
+  #keypad #hide-keypad { padding-inline: 2px }
 }
 @media (max-width: 690px) {
   main { max-width: 510px }
@@ -174,7 +242,10 @@ fieldset { border: 0; padding: 0; margin-top: 17px; min-width: 0 }
   #network-form.joined button svg { display: none }
 }
 @media (max-height: 500px) {
-  #keypad button { min-height: 25px }
+  #keypad button { min-height: 30px }
+  .keyboard-layout { grid-template-rows: repeat(6, clamp(24px, calc(9vh - 9px), 34px)) }
+  #pc-keys button { margin: 1px; min-height: 0 }
+  #pc-keys { margin-top: 3px; padding-bottom: 0 }
   .bar { padding-block: 4px }
   .details { flex-direction: row }
   #metrics { display: inline; width: auto }
