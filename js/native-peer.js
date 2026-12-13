@@ -341,11 +341,14 @@
       return !this.closed && this.approved && this.allowFiles && this.canControl && !this.viewOnly;
     }
 
-    cancelFile(reason = '已取消文件传输。') {
+    get awaitingFileReceipt() { return !!this.upload?.sent && !this.upload.reply; }
+
+    // The receiver commits the last chunk before it can see a later cancel.
+    cancelFile(reason = '已取消文件传输。', abandon = false) {
       const op = this.upload;
-      if (!op || op.error || op.reply) return;
+      if (!op || op.error || op.reply || (op.sent && !abandon)) return;
       op.error = new Error(reason);
-      if (op.started && !this.closed) this.send('native-bulk', { type: 'file-cancel', transferId: op.transferId });
+      if (op.started && !op.sent && !this.closed) this.send('native-bulk', { type: 'file-cancel', transferId: op.transferId });
       op.finish();
     }
 
@@ -381,14 +384,15 @@
           if (op.reply || op.error) break;
           if (bytes.length !== end - offset) throw new Error('无法完整读取文件。');
           op.started = true;
-          op.sent = end === file.size;
+          const done = end === file.size;
           if (!this.send('native-bulk', { type: 'file-chunk', transferId, fileName, offset,
-            dataBase64: root.btoa(String.fromCharCode(...bytes)), done: op.sent }))
+            dataBase64: root.btoa(String.fromCharCode(...bytes)), done }))
             throw new Error('无法发送文件，连接或权限已改变。');
+          op.sent = done;
           offset = end;
           onProgress?.(offset, file.size);
         } while (!op.sent);
-        timeout = setTimeout(() => this.cancelFile('等待对方保存文件超时。'), 60000);
+        timeout = setTimeout(() => this.cancelFile('等待回执超时，文件可能已保存，请向对方确认。', true), 60000);
         await finished;
         if (op.error) throw op.error;
         if (op.reply.type !== 'file-saved') throw new Error('对方未能保存文件，请检查文件名或是否已存在同名文件。');
@@ -409,7 +413,7 @@
     close(state = 'closed', message) {
       if (this.closed) return;
       this.closed = true;
-      this.cancelFile('连接已断开，文件传输已停止。');
+      this.cancelFile(this.awaitingFileReceipt ? '已断开，文件可能已保存，请向对方确认。' : '连接已断开，文件传输已停止。', true);
       clearTimeout(this.timeout);
       clearTimeout(this.disconnectTimer);
       clearInterval(this.heartbeat);
