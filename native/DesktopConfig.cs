@@ -19,6 +19,7 @@ namespace WaterTubeDesktop
         public bool AllowFiles = false;
         public bool AllowRelay = false;
         public bool PreferRelay;
+        public bool LanEnabled;
         public bool AutoCheckUpdate = false;
         public bool MinimizeToTray = true;
         public bool CloseToTray = true;
@@ -106,6 +107,7 @@ namespace WaterTubeDesktop
             AllowFiles=version>=2 && JsonHelper.Bool(data,"allowFiles",false);
             AllowRelay=version>=2 && JsonHelper.Bool(data,"allowRelay",false);
             PreferRelay=JsonHelper.Bool(data,"preferRelay",false);
+            LanEnabled=version>=2 && JsonHelper.Bool(data,"lanEnabled",false);
             AutoCheckUpdate=version>=2 && JsonHelper.Bool(data,"autoCheckUpdate",false);
             ReadList(data,"wolDevices",WolDevices);
             ReadList(data,"recentPeers",RecentPeers);
@@ -188,6 +190,7 @@ namespace WaterTubeDesktop
                     { "allowFiles", AllowFiles },
                     { "allowRelay", AllowRelay },
                     { "preferRelay", PreferRelay },
+                    { "lanEnabled", LanEnabled },
                     { "autoCheckUpdate", AutoCheckUpdate },
                     { "wolDevices", WolDevices },
                     { "recentPeers", RecentPeers }

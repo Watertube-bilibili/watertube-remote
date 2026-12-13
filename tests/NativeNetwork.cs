@@ -86,9 +86,9 @@ namespace WaterTubeDesktop
             owner.ConfigureLocal(port, "123456781");
             caller.ConfigureLocal(port, "123456782");
             caller.cfg.PreferRelay = true;
-            owner.sharing = true;
-            owner.Reconnect();
-            caller.Reconnect();
+            owner.StartNetwork();
+            caller.StartNetwork();
+            owner.UpdateSharing();
             caller.AwaitRegistration(owner);
 
             caller.target.Value = owner.cfg.DeviceId;
@@ -126,9 +126,10 @@ namespace WaterTubeDesktop
             caller.AwaitRegistration(owner);
             Require(previousSocket != caller.socket && caller.online[owner.cfg.DeviceId].PinOptional,
                     "The controller did not refresh signaling state");
-            Require(!owner.Visible && !caller.Visible && !owner.network.Listening && !caller.network.Listening,
+            Require(!owner.Visible && !caller.Visible && !owner.network.Listening && !caller.network.Listening &&
+                    !owner.network.Discovering && !caller.network.Discovering,
                     "Unexpected UI or LAN listener");
-            Console.WriteLine("[native-network] optional PIN still required consent, WSS loss and reconnect passed");
+            Console.WriteLine("[native-network] optional PIN still required consent, WSS loss, reconnect and no LAN listeners passed");
         }
 
         [STAThread]

@@ -10,8 +10,50 @@ namespace WaterTubeDesktop
 {
     partial class WaterTubeMainForm
     {
+        static void VerifyLanPreference()
+        {
+            using(var app=new WaterTubeMainForm(AppDomain.CurrentDomain.BaseDirectory,true))
+            {
+                try
+                {
+                    app.StartNetwork();
+                    var lan=app.network;
+                    Require(!lan.Discovering && !lan.Listening && !app.lanSwitch.Checked &&
+                        app.networkState=="仅手动配对","Unexpected listeners on initial launch");
+                    app.UpdateSharing();
+                    Require(app.sharing && !lan.Discovering && !lan.Listening &&
+                        app.localStatus.Text.Contains("网页配对"),"Sharing enabled LAN without permission");
+                    // TEST_CAPTURE confines every bind to an ephemeral loopback port.
+                    for(int i=0;i<12;i++)
+                    {
+                        app.lanSwitch.Checked=true;
+                        Application.DoEvents();
+                        Require(lan.Discovering && lan.Listening && app.networkState=="仅局域网",
+                            "Re-enabled socket lost to an old callback");
+                        app.nearby["123456780"]=new Device{Id="123456780",Name="fixture",Address=IPAddress.Loopback};
+                        app.lanSwitch.Checked=false;
+                        Require(!lan.Discovering && !lan.Listening && app.sharing && app.nearby.Count==0,
+                            "Disabling LAN retained sockets, cached a peer or cancelled sharing");
+                    }
+                    app.UpdateSharing();
+                    app.lanSwitch.Checked=true;
+                    Require(lan.Discovering && !lan.Listening && !app.sharing,"Discovery alone enabled sharing");
+                    app.UpdateSharing();
+                    Require(lan.Discovering && lan.Listening,"Explicit LAN opt-in failed");
+                    app.UpdateSharing();
+                    Require(lan.Discovering && !lan.Listening,"Share off retained listener");
+                    app.lanSwitch.Checked=false;
+                    Application.DoEvents();
+                    Require(!lan.Listening && !lan.Discovering,"LAN opt-out leaked sockets");
+                }
+                finally {app.Close();}
+            }
+            Console.WriteLine("[network] no default LAN bind, manual sharing, opt-in, 12 toggles and cleanup passed");
+        }
+
         static void VerifyConnectionRequests()
         {
+            VerifyLanPreference();
             using(var caller=new WaterTubeMainForm(AppDomain.CurrentDomain.BaseDirectory,true))
             {
                 try

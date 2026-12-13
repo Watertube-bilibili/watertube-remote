@@ -46,7 +46,8 @@ namespace WaterTubeDesktop
         readonly NativeHostEngine host;
         SignalSocket socket;
         Session active;
-        string networkState = "仅局域网";
+        string networkState = "仅手动配对";
+        string OfflineLabel {get {return network.Discovering?"仅局域网":"仅手动配对";}}
         bool sharing, authenticated, registered, skipNext, hostUpdatePending;
         bool OptionalPin { get { return skipNext || cfg.PinOff; } }
         DateTime nextAttempt, authDeadline, blocked, lastPong, lastPing;
@@ -105,7 +106,7 @@ namespace WaterTubeDesktop
                 ListenLocal(session);
                 RefreshState();
             };
-            network.Discover();
+            ApplyLanMode();
             Reconnect();
             int ticks = 0;
             timer.Tick += (s,e) =>
@@ -151,13 +152,27 @@ namespace WaterTubeDesktop
             return s.Substring(0,Math.Min(s.Length,32));
         }
 
+        void ApplyLanMode()
+        {
+            if(!cfg.LanEnabled) nearby.Clear();
+            try
+            {
+                network.Configure(cfg.LanEnabled,sharing);
+            }
+            catch (System.Net.Sockets.SocketException)
+            {
+                if(!network.Discovering) Notice("局域网发现不可用，请检查 UDP 8788 是否被占用");
+                else Notice("局域网共享不可用，请检查 TCP 8789 是否被占用");
+            }
+            if(cfg.CustomWsUrl.Length==0) networkState=OfflineLabel;
+        }
+
         void UpdateSharing()
         {
             if (active != null) { End("已断开连接",true); return; }
             if (pending!=null) return;
             sharing = !sharing;
-            try { network.SetListening(sharing); }
-            catch (System.Net.Sockets.SocketException) { Notice("局域网端口 8789 不可用，请检查端口占用"); }
+            ApplyLanMode();
             if (!sharing)
             {
                 NewPin();
@@ -193,7 +208,7 @@ namespace WaterTubeDesktop
 
         async void Reconnect()
         {
-            DropSocket(cfg.CustomWsUrl.Length == 0 ? "仅局域网" : "连接信令中");
+            DropSocket(cfg.CustomWsUrl.Length == 0 ? OfflineLabel : "连接信令中");
             if (cfg.CustomWsUrl.Length == 0 || closing) return;
             SignalSocket.ConfigureTrust(cfg.CustomWsUrl,cfg.CertPin);
             var current = new SignalSocket();

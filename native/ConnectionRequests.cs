@@ -121,7 +121,12 @@ namespace WaterTubeDesktop
         void DialViaServer(ConnectionRequest request)
         {
             request.Local=false;
-            if(!authenticated) {Reject("未发现设备，请让对方开启共享，或在「网络」中配置同一信令服务");return;}
+            if(!authenticated)
+            {
+                Reject(network.Discovering?"未发现设备，请让对方开启共享，或在「网络」中配置同一信令服务":
+                    "请在「网络」中启用局域网发现，或让双方连接同一台信令服务器");
+                return;
+            }
             if(!QueueRequest(request)) return;
             SendWsJson(new Packet {{"type","connect-request"},{"transport",Protocol},{"targetId",request.Target},
                 {"passcode",request.Pin},{"mode","desktop"},{"ctrlDeviceId",cfg.DeviceId},{"ctrlHostname",Environment.MachineName}});

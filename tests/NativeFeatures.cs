@@ -121,11 +121,13 @@ static class NativeFeatures
         Assert(!raw.Contains(cfg.CustomToken) && raw.Contains("protectedToken"));
         var loaded=DesktopConfig.Load(root);
         Assert(loaded.PinOff && loaded.PreferRelay && loaded.CustomToken==cfg.CustomToken && loaded.DeviceId==cfg.DeviceId);
+        Assert(!loaded.LanEnabled);
+        loaded.LanEnabled=true;
         loaded.PinOff=false;
         loaded.CustomToken=loaded.CustomWsUrl="";
         loaded.Save(root);
         var lan=DesktopConfig.Load(root);
-        Assert(!lan.PinOff && lan.CustomToken=="" && lan.CustomWsUrl=="" && !lan.AllowControl);
+        Assert(lan.LanEnabled && !lan.PinOff && lan.CustomToken=="" && lan.CustomWsUrl=="" && !lan.AllowControl);
         Assert(!SignalSocket.ValidUrl("ws://example.invalid/ws") && !SignalSocket.ValidUrl("wss://example.invalid/ws?token=bad"));
 
         VerifyDamagedSettings(root);

@@ -26,7 +26,7 @@ namespace WaterTubeDesktop
         Label title,feedback,pass,deviceId,localStatus,peerTitle,empty,serverResult,version,approval,localName,policy;
         ActionButton manual,pause,share,connect,status,theme,accept,deny,copy,rotate,more,refresh,relay,pinMode,pinPreference;
         Entry target,secret,ws,token,wolName,wolMac,baton,fingerprint;
-        CheckBox control,files,handoff,preferRelay;
+        CheckBox control,files,handoff,preferRelay,lanSwitch;
         ListBox list,saved;
         string pin;
         bool closing,fullscreen,changingFull,fullKeyDown;
@@ -111,7 +111,7 @@ namespace WaterTubeDesktop
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) {DisposeTray();timer.Dispose();tips.Dispose();}
+            if (disposing) {DisposeTray();timer.Dispose();tips.Dispose();if(network!=null)network.Dispose();}
             base.Dispose(disposing);
         }
 
@@ -228,7 +228,7 @@ namespace WaterTubeDesktop
             header=new BufferedPanel();Controls.Add(header);
             title=Caption(header,"",25,true);
             manual=ButtonFor(header,"网页配对","\uE774",OpenManual,"subtle","用网页、手机或 Mac 生成的邀请配对");
-            status=ButtonFor(header,"仅局域网","\uE839",()=>{if(active!=null&&active.Approved)End("已断开",true);else ChangePage(2);},"","查看连接状态");
+            status=ButtonFor(header,"仅手动配对","\uE839",()=>{if(active!=null&&active.Approved)End("已断开",true);else ChangePage(2);},"","查看连接状态");
             var full=ButtonFor(header,"","\uE740",ToggleFull,"","全屏  F11");full.Name="full";
             feedback=Caption(this,"",13,false,true); feedback.AccessibleRole=AccessibleRole.StatusBar;
             identity=Sheet(page[0],"本机信息");identity.Identity=true;
@@ -280,7 +280,7 @@ namespace WaterTubeDesktop
             saved=Rows(wake);saved.DoubleClick+=(s,e)=>{int i=saved.SelectedIndex; if(i>=0){wolName.Value=Field(cfg.WolDevices[i],"name");wolMac.Value=Field(cfg.WolDevices[i],"mac");Wake();}};
             RefreshWol();
             netBox=Sheet(page[2],"信令服务");
-            Place(Caption(netBox,"两台电脑填写相同的地址和令牌即可跨网连接。地址留空时只使用局域网。",14,false,true),28,63,610,30);
+            Place(Caption(netBox,"使用中转无需开启局域网。启用局域网或 P2P 直连时，Windows 可能询问联网权限。",14,false,true),28,63,610,30);
             Place(Caption(netBox,"服务器地址   ·   wss://remote.example.com/ws"),28,117,540,25);
             ws=Input(netBox,"信令地址",512,false,()=>token.FocusField());ws.Value=cfg.CustomWsUrl;
             Place(Caption(netBox,"访问令牌"),28,215,185,25);
@@ -295,7 +295,15 @@ namespace WaterTubeDesktop
             Place(ButtonFor(netBox,"测试延迟","",PingServer,"subtle"),191,403,140,44);
             serverResult=Caption(netBox,"",14,false,true);
             preferRelay=Check(netBox,"连接时优先使用 TCP 中转",454,cfg.PreferRelay,v=>cfg.PreferRelay=v);
-            Place(Caption(netBox,"默认优先直连，失败后尝试中转。",13,false,true),313,454,330,32);
+            lanSwitch=Check(netBox,"启用局域网发现与连接",454,cfg.LanEnabled,v=>
+            {
+                cfg.LanEnabled=v;
+                ApplyLanMode();
+                if(!v) Notice("已关闭局域网发现与连接。仍可使用服务器和网页配对");
+                else if(network.Discovering && (!sharing || network.Listening)) Notice("局域网已启用。请只在可信网络中使用");
+            });
+            tips.SetToolTip(lanSwitch,"同一网络的两台电脑都要开启。发现使用 UDP 8788，共享期间另用 TCP 8789");
+            tips.SetToolTip(preferRelay,"仅用于支持 TCP 中转的服务器。未勾选时优先尝试 P2P 直连");
             access=Sheet(page[3],"共享权限");
             control=Check(access,"允许操作键盘和鼠标",84,cfg.AllowControl,v=>cfg.AllowControl=v);
             files=Check(access,"允许接收文件",138,cfg.AllowFiles,v=>cfg.AllowFiles=v);
@@ -402,7 +410,7 @@ namespace WaterTubeDesktop
             { Notice("请填写完整的 SHA-256 证书指纹，或在使用公认 CA 证书时留空"); return; }
             cfg.CertPin=url==""?"":digest;fingerprint.Value=cfg.CertPin;
             cfg.CustomWsUrl=url;cfg.CustomToken=url==""?"":token.Value.Trim();token.Value=cfg.CustomToken;
-            bool savedServer=Save();serverResult.Text="";Reconnect();if(savedServer) Notice(url==""?"已切换为仅局域网":"已保存服务器配置");
+            bool savedServer=Save();serverResult.Text="";Reconnect();if(savedServer) Notice(url==""?"已清除服务器配置，当前"+OfflineLabel:"已保存服务器配置");
         }
         async void CheckUpdate()
         {
@@ -488,6 +496,8 @@ namespace WaterTubeDesktop
             }
             peerTitle.Text="在线设备   "+rows.Count;
             bool approving=active!=null && active.Asked && !active.Approved;
+            empty.Text=!network.Discovering && cfg.CustomWsUrl.Length==0?
+                "在「网络」开启局域网发现，或连接同一台信令服务器。":"暂未发现设备。请在另一台电脑上开启共享。";
             empty.Visible=!approving && rows.Count==0;
             list.Visible=!approving && rows.Count!=0;
         }
@@ -513,14 +523,19 @@ namespace WaterTubeDesktop
             pinMode.Text=OptionalPin?"启用密码":"密码选项  ▾";
             manual.Enabled=!Busy;
             pinMode.Enabled=pinPreference.Enabled=!Busy;
-            localStatus.Text=hosting?"正在向 "+active.Name+" 共享  ·  "+active.Route:sharing?
-                (registered?"局域网与公网已开启":(network.Listening||preview)?"局域网共享已开启，连接前需要确认":"等待信令注册"):"开启后，对方可用设备码请求连接";
+            bool deviceCodes=network.Listening || registered;
+            if(hosting) localStatus.Text="正在向 "+active.Name+" 共享  ·  "+active.Route;
+            else if(!sharing) localStatus.Text=cfg.CustomWsUrl.Length==0 && !network.Discovering?
+                "开启后可使用上方的「网页配对」":"开启后，对方可用设备码请求连接";
+            else if(deviceCodes) localStatus.Text=network.Listening?
+                (registered?"局域网与公网已开启":"局域网共享已开启，连接前需要确认"):"已在服务器上线，连接前需要确认";
+            else localStatus.Text=cfg.CustomWsUrl.Length==0?"等待网页配对 · 可在「网络」开启局域网":"等待信令注册，也可使用网页配对";
             share.Text=incoming?"断开连接":sharing?"关闭共享":"开启共享";
             share.Glyph=incoming?"\uE71A":sharing?"\uE711":"\uE8FA";
             share.Mode=sharing?"danger":"subtle";
             share.Enabled=incoming||!Busy;
             rotate.Visible=!OptionalPin;rotate.Enabled=sharing&&!Busy;
-            control.Enabled=files.Enabled=handoff.Enabled=preferRelay.Enabled=!Busy;
+            control.Enabled=files.Enabled=handoff.Enabled=preferRelay.Enabled=lanSwitch.Enabled=!Busy;
             status.Text=active!=null&&active.Approved?active.Route+"  ·  断开":networkState;
             status.Glyph=active!=null&&active.Approved?"\uE711":"\uE839";
             status.Mode=active!=null&&active.Approved?"danger":"";
@@ -573,6 +588,8 @@ namespace WaterTubeDesktop
             Place(approval,25,0,full-315,dh);Place(accept,full-265,(dh-44)/2,140,44);Place(deny,full-110,(dh-44)/2,85,44);
             Place(wake,0,room-260,full,260); Place(saved,28,171,full-56,72);
             Place(netBox,0,0,full,Math.Min(room,555));
+            int networkRow=Math.Min(470,room-38);
+            Place(preferRelay,29,networkRow,300,32);Place(lanSwitch,342,networkRow,315,32);
             Place(ws,28,149,full-56,46);Place(token,28,247,full-56,46);Place(fingerprint,28,334,full-56,46);Place(serverResult,351,403,full-381,44);
             Place(access,0,0,col,Math.Min(470,room));Place(options,col+20,0,col2,Math.Min(470,room));
         }

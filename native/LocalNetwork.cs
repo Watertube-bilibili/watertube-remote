@@ -1,23 +1,10 @@
 ﻿using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
-using System.IO;
 using System.Net;
-using System.Net.NetworkInformation;
-using System.Net.Security;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
-using System.Security.Authentication;
-using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
-using System.Web.Script.Serialization;
-using System.Windows.Forms;
-using Microsoft.Win32;
+using System.Threading.Tasks;
 
 namespace WaterTubeDesktop
 {
@@ -108,6 +95,17 @@ namespace WaterTubeDesktop
         public bool OptionalPin;
         public event Action<string,string,IPAddress,bool> Found;
         public bool Listening { get { return incoming != null; } }
+        public bool Discovering { get { return udp != null; } }
+
+        static IPEndPoint BindAddress(int port)
+        {
+#if TEST_CAPTURE
+            // The automated test never opens a LAN port or sends a broadcast.
+            return new IPEndPoint(IPAddress.Loopback,0);
+#else
+            return new IPEndPoint(IPAddress.Any,port);
+#endif
+        }
 
         public LocalNetwork(string deviceId) { id = deviceId; }
 
@@ -120,14 +118,35 @@ namespace WaterTubeDesktop
                    (b[0] == 169 && b[1] == 254);
         }
 
-        public async void Discover()
+        // Discovery and hosting are independent of outbound signaling.
+        // Do not bind either LAN port until the user opts in.
+        public void Configure(bool enabled,bool sharing)
+        {
+            if(!enabled)
+            {
+                SetListening(false);
+                var old=udp;
+                udp=null;
+                if(old!=null) old.Close();
+                return;
+            }
+            if(udp==null)
+            {
+                udp=new UdpClient(BindAddress(8788));
+                udp.EnableBroadcast=true;
+                ReceiveAnnouncements(udp);
+            }
+            SetListening(sharing);
+        }
+
+        async void ReceiveAnnouncements(UdpClient receiver)
         {
             try
             {
-                udp = new UdpClient(8788) { EnableBroadcast = true };
-                while (udp != null)
+                while (udp==receiver)
                 {
-                    var msg = await udp.ReceiveAsync();
+                    var msg = await receiver.ReceiveAsync();
+                    if(udp!=receiver) break;
                     if (!PrivateAddress(msg.RemoteEndPoint.Address) || msg.Buffer.Length > 512) continue;
                     try
                     {
@@ -142,22 +161,31 @@ namespace WaterTubeDesktop
             }
             catch (ObjectDisposedException) { }
             catch (SocketException) { }
+            finally
+            {
+                // A late read from an old socket must not close a new one.
+                if(udp==receiver) {udp=null;receiver.Close();}
+            }
         }
 
         public void Announce()
         {
+#if !TEST_CAPTURE
             if (!Listening || udp == null) return;
             byte[] data = Encoding.UTF8.GetBytes(JsonHelper.Serialize(new { magic = Magic, deviceId = id, name = Environment.MachineName, pinOptional = OptionalPin }));
             try { udp.Send(data, data.Length, new IPEndPoint(IPAddress.Broadcast, 8788)); }
             catch (SocketException) { }
+#endif
         }
 
-        public void SetListening(bool enabled)
+        void SetListening(bool enabled)
         {
+            if(enabled==Listening) return;
             if (incoming != null) { incoming.Stop(); incoming = null; }
             if (!enabled) return;
-            var listener = new TcpListener(IPAddress.Any,8789);
-            listener.Start(4);
+            var listener = new TcpListener(BindAddress(8789));
+            try { listener.Start(4); }
+            catch {listener.Stop();throw;}
             incoming = listener;
             Accept(listener);
             Announce();
@@ -180,14 +208,14 @@ namespace WaterTubeDesktop
             finally { if (incoming == listener) SetListening(false); }
         }
 
-        public static async System.Threading.Tasks.Task<LanLink> Dial(IPAddress address)
+        public static async Task<LanLink> Dial(IPAddress address)
         {
             if (!PrivateAddress(address)) throw new ArgumentException("请选择局域网地址");
             var client = new TcpClient();
             try
             {
                 var connect = client.ConnectAsync(address, 8789);
-                if (await System.Threading.Tasks.Task.WhenAny(connect, System.Threading.Tasks.Task.Delay(5000)) != connect)
+                if (await Task.WhenAny(connect, Task.Delay(5000)) != connect)
                     throw new TimeoutException("局域网连接超时");
                 await connect;
                 return new LanLink(client);
@@ -197,9 +225,7 @@ namespace WaterTubeDesktop
 
         public void Dispose()
         {
-            SetListening(false);
-            if (udp != null) udp.Close();
-            udp = null;
+            Configure(false,false);
         }
     }
 }
