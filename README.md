@@ -1,6 +1,6 @@
-# 水管远控 · WaterTube Remote 1.4.0
+# 水管远控 · WaterTube Remote 1.5.0
 
-**1.4.0**　Windows 新增独立的「局域网串流」。主窗默认缩至 840 × 544，支持小屏和高 DPI。各端应用界面采用鸿蒙黑体。Windows 升级前请右键托盘图标，选「退出水管远控」。便携版解压到原目录即可保留 data 里的设备码和设置。
+**1.5.0**　Windows 游戏串流新增系统声音、授权键鼠和分区无损压缩。Android 新增原生接收页、触屏游戏按键与实体键鼠。升级前请从托盘退出旧版，便携版在原目录解压可保留 data 里的设备码和设置。
 
 从 Windows、Mac、Android 或浏览器连接一台有人确认的 Windows 电脑。Windows 主界面用 WinForms 实现，双击即可启动。默认关闭共享、远端键鼠、文件接收和接力。
 
@@ -10,25 +10,32 @@
 
 | 平台 | 发行文件 | 可以做什么 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网串流、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
-| macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
-| Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-Android.apk) | 控制 Windows，建议使用新版 Android System WebView |
-| Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |
-| 自建服务 | [服务端 ZIP](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Server-Standalone.zip) | Node.js 20+，含信令、可选 TCP 中转和部署脚本 |
+| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.5.0/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.5.0/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网串流、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
+| macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.5.0/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.5.0/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
+| Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.5.0/WaterTube-Remote-Android.apk) | 接收 Windows 游戏串流、常规控制，建议更新 Android System WebView |
+| Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.5.0/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |
+| 自建服务 | [服务端 ZIP](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.5.0/WaterTube-Server-Standalone.zip) | Node.js 20+，含信令、可选 TCP 中转和部署脚本 |
 
 Windows 需要 .NET Framework 4.8 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。便携版请完整解压再运行 `WaterTubeRemote.exe`。Windows 应用未做代码签名。Mac 包没有 Apple Developer ID 签名或公证，系统可能限制首次运行。Android 包已签名。可对照发行页 `SHA256SUMS.txt` 检查下载内容。
 
 **从 1.2 升级**　请让两端和自建服务器同时升级到 1.3。旧的远程 `ws://` 地址和旧版控制权限不会自动生效。此次发布面向 Windows x64，不提供 Win7 包。公开下载不含共享服务器账号、地址或令牌。
 
-## 两台 Windows 电脑之间串流
+## 局域网游戏串流
 
-1. 在发送端关闭常规共享，打开左侧「局域网串流 → 发送画面」。确认本机网络和屏幕，选分辨率上限、目标帧率与画质。点击「生成串流码」才会临时监听所选局域网地址。仅在可信网络中使用，Windows 可能会询问网络权限。
-2. 点击「复制串流码」，私下交给观看端。另一台电脑打开「局域网串流 → 接收画面」，粘贴整段 `WTL1-` 串流码并点「连接并观看」。两台设备须能在同一 IPv4 私网子网直接通信，访客网络隔离会阻断连接。无需开启常规局域网发现。
-3. 发送端核对请求地址和共享的屏幕，点「允许观看」。一次性串流码有效期 2 分钟，确认限时 30 秒。串流会显示整个屏幕及通知。发送端可暂停、恢复或停止。观看端双击或按 F11 切换全屏，按 Esc 还原。关闭任一串流窗口会结束本次连接。
+1. Windows 电脑关闭常规共享，点「局域网串流 → 发送画面」。选和接收端互通的网卡、游戏所在屏幕、分辨率上限、目标帧率和画质。点「生成串流码」，将完整的 `WTL2-` 串流码私下交给接收端。2 分钟有效，一次使用。
+2. 安卓手机点首页顶部「局域网串流 · 连接游戏电脑」，粘贴串流码，点「连接电脑」。另一台 Windows 电脑可在「局域网串流 → 接收画面」粘贴，点「连接并观看」。
+3. 电脑端在 30 秒内核对地址和屏幕。需要玩游戏时勾选「共享系统声音」「允许键盘和鼠标控制」，再点「允许本次串流」。默认不允许操作电脑。控制范围包括整个桌面，通知与其他应用的声音也可能被传出。请仅授权给可信设备。
+4. 电脑可以暂停、恢复、停止串流，也可以单独关闭声音、收回键鼠。暂停会清屏、停止声音并释放已按下的键。撤回的权限必须重新连接才能再授权。
 
-默认 1080p、120 FPS、均衡。建议先用有线千兆网络。带宽不足时先试 720p、60 FPS、流畅。设置可选 30、60、90、120、144、165、240 FPS，实际更新率受屏幕刷新、采集、编码、网络和解码限制。面板显示每秒处理的变化帧数及图像载荷速率。静止时降至 0 FPS 属于正常行为。回执耗时含传输与解码，不能代表屏幕到屏幕的延迟。
+**在手机上玩**　左手按 WASD，右手在空白区域滑动转向，左右键、空格等支持多点操作。「直触」用于点选和拖动桌面。也可接外置键鼠，用「锁鼠」控制视角，手机返回键释放指针。轻点帧率区域收起工具栏。应用进入后台会断开串流。详见 [Android 操作说明](android/README.md)。
 
-这条链路只传画面，不传声音、键鼠、文件或剪贴板。串流协议、变化检测、分区调度、流量控制和观看器在本项目中独立实现，使用 Windows 自带的 GDI、GDI+ JPEG、.NET Framework 和 TLS。未引入 Moonlight、Sunshine 或第三方串流引擎。普通远控仍沿用原有的 WebRTC 组件。
+**在 Windows 上玩**　工具栏可以静音、切换只看或控制、切换绝对定位或相对移动。F11 全屏，Esc 还原。键鼠仅在画面获得焦点时生效。相对模式按窗口内移动的距离转向，指针到边缘时需要移回。游戏若只接受专用设备、原始输入或更高权限输入，普通模拟键鼠可能无效。
+
+**网络与帧率**　两端须在同一可信 IPv4 子网，访客网络隔离会阻断连接。无需账号、局域网发现、信令或云中转。生成串流码才会临时监听所选局域网地址，Windows 可能询问网络权限。优先使用有线千兆网络，手机可用信号好的 5 GHz 或 6 GHz Wi-Fi。
+
+默认 1080p、120 FPS、均衡，帧率可选 30、60、90、120、144、165、240。画质调节会改变 JPEG 压缩质量，分辨率按所选上限处理。接收端分别显示接收解码和窗口绘制帧率。静止时只保留心跳。实际显示还取决于游戏、主机刷新、采集、网络、客户端与屏幕，120 FPS 需要两端都有相应能力。卡顿时先试「流畅」，再试 1080p 60 FPS 或 720p。
+
+串流协议、分区变化检测、无损行程编码、流控和交互在本项目中独立实现，未引入 Moonlight、Sunshine 或其他第三方串流引擎。使用 Windows 自带 GDI、WIC、GDI+ JPEG、WASAPI、.NET Framework 和 TLS，以及 Android 平台的图像、音频、输入和网络接口。常规远控仍采用 WebRTC。新版 Windows 可接收 1.4.0 的 `WTL1-` 仅画面串流。WTL2 请将两端都升级到 1.5.0。
 
 ## 鸿蒙黑体
 

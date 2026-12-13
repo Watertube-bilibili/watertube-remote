@@ -160,6 +160,36 @@ internal static class LanStreamChecks
         Console.WriteLine("Static, partial, malformed, pause/clear and full refresh checks passed.");
     }
 
+    static void Runs()
+    {
+        using (var frame = new Bitmap(W, H, PixelFormat.Format32bppRgb))
+        using (var codec = new LanFrames(W, H, true))
+        using (var canvas = new LanCanvas(W, H, true))
+        using (var legacy = new LanCanvas(W, H))
+        {
+            using (var g = Graphics.FromImage(frame)) g.Clear(Color.Lime);
+            byte[] packet = codec.Encode(frame, 80).ToArray();
+            Check(BitConverter.ToInt32(packet, 5) < 0, "Run encoding not selected");
+            Invalid(() => legacy.Apply(packet, packet.Length), "unnegotiated runs");
+            canvas.Apply(packet, packet.Length);
+            Check(At(canvas, 24, 24).ToArgb() == Color.Lime.ToArgb(), "Lossless pixel mismatch");
+            foreach (int index in new[] { 9, 11, 12, 16, 18 })
+            {
+                var bad = (byte[])packet.Clone();
+                bad[index] = (byte)(bad[index] ^ 255);
+                Invalid(() => canvas.Apply(bad, bad.Length), "invalid run length or repetition");
+                Check(At(canvas, 24, 24).ToArgb() == Color.Lime.ToArgb(), "Partial run published");
+            }
+            using (var g = Graphics.FromImage(frame)) g.FillRectangle(Brushes.Blue, 15, 19, 9, 4);
+            var partial = codec.Encode(frame, 80).ToArray();
+            canvas.Apply(partial, partial.Length);
+            Check(At(canvas, 17, 19).ToArgb()==Color.Blue.ToArgb() &&
+                At(canvas, 17, 23).ToArgb()==Color.Lime.ToArgb(), "Wrong partial update");
+            canvas.Blank();
+            Invalid(() => canvas.Apply(partial, partial.Length), "partial after blank");
+        }
+    }
+
     static void PatchSize(int w, int h)
     {
         using (var frame = Scene(w, h, 0))
@@ -325,7 +355,7 @@ internal static class LanStreamChecks
     {
         try
         {
-            Frames();
+            Frames();Runs();
             string old;
             using (var pending = new Session(W, H)) { pending.Request(); pending.CancelRequest(); }
             using (var request = new Session(W, H)) { old = request.Request(true); request.Deny(); }

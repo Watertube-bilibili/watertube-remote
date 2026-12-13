@@ -19,7 +19,8 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.Button;
 import android.widget.Toast;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -105,11 +106,32 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        Button stream = new Button(this);
+        stream.setText("局域网串流   ·   连接游戏电脑  ›");
+        stream.setTypeface(LanActivity.typeface(this, true));
+        stream.setTextSize(14);
+        stream.setTextColor(0xff1556bd);
+        stream.setBackgroundColor(0xffe8f0ff);
+        stream.setPadding(0, 0, 0, 0);
+        stream.setOnClickListener(v -> {
+            if (webView == null || pendingFile != null) return;
+            // Read one boolean from the packaged controller. No JavaScript
+            // bridge, invitation, host address or permission passes between modes.
+            webView.evaluateJavascript("!!document.querySelector('#session[hidden]') && !document.querySelector('dialog[open]')",
+                idle -> {
+                    if (!hasWindowFocus() || isFinishing() || isDestroyed()) return;
+                    if ("true".equals(idle)) startActivity(new Intent(this, LanActivity.class));
+                    else Toast.makeText(this, "请先结束远程会话并关闭对话框。", Toast.LENGTH_SHORT).show();
+                });
+        });
+        root.addView(stream, -1, Math.round(44 * getResources().getDisplayMetrics().density));
+        root.addView(webView, new LinearLayout.LayoutParams(-1, 0, 1f));
         if (Build.VERSION.SDK_INT >= 35) {
             // Edge-to-edge is enforced on Android 15+. Resize the WebView itself
             // for the keyboard, then zero the handled insets so the web viewport
             // doesn't subtract them again. Keep dispatching when the IME closes.
-            FrameLayout root = new FrameLayout(this);
             root.setOnApplyWindowInsetsListener((view, insets) -> {
                 int types = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
                     | WindowInsets.Type.ime();
@@ -117,12 +139,8 @@ public final class MainActivity extends Activity {
                 view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
                 return new WindowInsets.Builder(insets).setInsets(types, android.graphics.Insets.NONE).build();
             });
-            root.addView(webView, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
-            setContentView(root);
-        } else {
-            // On earlier versions the non-edge-to-edge window handles adjustResize.
-            setContentView(webView);
         }
+        setContentView(root);
         webView.loadUrl(ORIGIN + "index.html");
     }
 

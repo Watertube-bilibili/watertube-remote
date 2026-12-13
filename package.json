@@ -1,6 +1,6 @@
 {
   "name": "watertube-remote",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "WaterTube Remote for Windows x64 with native WebRTC peer connections and a self-hosted signaling server",
   "private": true,
   "scripts": {
@@ -8,12 +8,14 @@
     "pack": "node scripts/build-packages.js",
     "start": "node scripts/launch-desktop.js",
     "server": "node server/signaling-server.js",
-    "test": "node tests/verify.js && node tests/server-signaling.js && node tests/native-session.js && node tests/relay-transport.js && node tests/native-peer.js && node tests/native-network.js && node tests/lan-stream.js && node tests/lan-window.js && node tests/packaged-desktop.js",
-    "test:lan": "node tests/lan-stream.js && node tests/lan-window.js",
+    "test": "node tests/verify.js && node tests/server-signaling.js && node tests/native-session.js && node tests/relay-transport.js && node tests/native-peer.js && node tests/native-network.js && node tests/lan-stream.js && node tests/lan-window.js && node tests/lan-media.js && node tests/lan-audio.js && node tests/lan-input.js && node tests/packaged-desktop.js",
+    "test:lan": "node tests/lan-stream.js && node tests/lan-window.js && node tests/lan-media.js && node tests/lan-audio.js && node tests/lan-input.js",
     "test:peer": "node tests/peer-transport.js",
     "pack:android": "node scripts/build-android.js",
     "pack:macos": "python macos/package-client.py",
-    "test:browser": "node tests/browser-interop.js && node tests/manual-interop.js"
+    "test:browser": "node tests/browser-interop.js && node tests/manual-interop.js",
+    "test:android-stream": "node tests/android-stream.js",
+    "bench:lan": "node tests/lan-motion.js"
   },
   "engines": {
     "node": ">=20.0.0"

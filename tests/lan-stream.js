@@ -8,7 +8,7 @@ const { execFileSync } = require('node:child_process');
 const { compile, nativeDir, root } = require('../scripts/build-native');
 
 function run(dir) {
-  const options = { cwd: dir, windowsHide: true, timeout: 120000, stdio: 'inherit' };
+  const options = { cwd: dir, windowsHide: true, timeout: 720000, stdio: 'inherit' };
   function check(name, files, flags = []) {
     const exe = path.join(dir, name + '.exe');
     const sources = files.map(file => path.join(nativeDir, file + '.cs'));
@@ -17,7 +17,7 @@ function run(dir) {
     ]);
     execFileSync(exe, [], options);
   }
-  check('LanStreamChecks', ['LanFrames', 'LanStream', 'LanWire'], [
+  check('LanStreamChecks', ['LanFrames', 'LanStream', 'LanWire', 'LanRuns', 'LanMedia'], [
     '/define:LAN_CHECKS', '/r:System.Security.dll'
   ]);
   check('LanCaptureChecks', ['LanCapture']);

@@ -102,8 +102,10 @@ function build() {
   fs.mkdirSync(path.join(dir, 'dex'));
   run(aapt, ['compile', '--dir', 'res', '-o', 'res.zip']);
   run(aapt, ['link', '-o', 'payload.apk', '-I', platform, '--manifest', 'AndroidManifest.xml', 'res.zip']);
+  const sources = path.join(android, 'java', 'com', 'watertube', 'remote');
+  const units = ['MainActivity', 'LanActivity', 'LanLink', 'LanProtocol', 'LanRenderer', 'LanSound', 'LanPad'];
   run(path.join(javaBin, 'javac' + exe), ['--release', '11', '-encoding', 'UTF-8', '-cp', platform, '-d', 'classes',
-    path.join(android, 'java', 'com', 'watertube', 'remote', 'MainActivity.java')]);
+    ...units.map(name => path.join(sources, name + '.java'))]);
   const classes = fs.readdirSync(path.join(dir, 'classes'), { recursive: true })
     .filter(name => name.endsWith('.class')).map(name => path.join('classes', name));
   run(java, ['-cp', path.join(tools, 'lib', 'd8.jar'), 'com.android.tools.r8.D8',

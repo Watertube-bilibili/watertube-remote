@@ -86,6 +86,7 @@ namespace WaterTubeDesktop
     {
         const int PinSize=16,ProofSize=12;
         public readonly IPEndPoint EndPoint;
+        public readonly bool Legacy;
         readonly byte[] pin=new byte[PinSize];
         readonly byte[] proof=new byte[ProofSize];
 
@@ -102,12 +103,13 @@ namespace WaterTubeDesktop
             data[4]=(byte)(EndPoint.Port>>8);data[5]=(byte)EndPoint.Port;
             Buffer.BlockCopy(pin,0,data,6,PinSize);
             Buffer.BlockCopy(proof,0,data,6+PinSize,ProofSize);
-            return "WTL1-"+Convert.ToBase64String(data).TrimEnd('=').Replace('+','-').Replace('/','_');
+            return (Legacy?"WTL1-":"WTL2-")+Convert.ToBase64String(data).TrimEnd('=').Replace('+','-').Replace('/','_');
         }
         public LanInvite(string text)
         {
             text=(text??"").Trim();
-            if(text.Length!=51 || !text.StartsWith("WTL1-",StringComparison.Ordinal)) throw new FormatException();
+            Legacy=text.StartsWith("WTL1-",StringComparison.Ordinal);
+            if(text.Length!=51 || (!Legacy && !text.StartsWith("WTL2-",StringComparison.Ordinal))) throw new FormatException();
             var data=Convert.FromBase64String(text.Substring(5).Replace('-','+').Replace('_','/')+"==");
             if(data.Length!=6+PinSize+ProofSize) throw new FormatException();
             EndPoint=new IPEndPoint(new IPAddress(new byte[]{data[0],data[1],data[2],data[3]}),data[4]*256+data[5]);
@@ -162,15 +164,37 @@ namespace WaterTubeDesktop
         readonly ManualResetEventSlim response=new ManualResetEventSlim();
         volatile bool stopped,waiting,accepted;
         int started;
-        LanWire wire;
+        volatile LanWire wire;
+        internal volatile LanMedia Media;
+        internal int Requested,Granted;
+        public Action<int> OnPermissions {get;set;}
+        public Action<string> OnProblem {get;set;}
+        internal void Changed(int flags)
+        {
+            Granted=flags;
+            if(OnPermissions!=null) OnPermissions(flags);
+        }
+        internal void Problem(string reason) {if(OnProblem!=null) OnProblem(reason);}
+        public void SendInput(byte[] packet) {var m=Media;if(m!=null && !stopped) m.SendInput(packet);}
+        public void Revoke(int mask) {var m=Media;if(m!=null) m.Revoke(mask);}
+        public void Mute(bool value) {var m=Media;if(m!=null) m.Muted=value;}
+        internal void Streaming() {if(!stopped && OnStreaming!=null) OnStreaming();}
+#if LAN_CHECKS
+        internal Action<byte[]> TestInput {get;set;}
+        internal Action<byte[]> TestSound {get;set;}
+        internal Action<byte[],int> TestDecoded {get;set;}
+        internal void SendTestAudio(byte[] pcm) {var m=Media;if(m!=null) m.TestAudio(pcm);}
+#endif
         public bool Paused { get {var w=wire;return w!=null && w.Paused;} }
         public void SetPaused(bool value) {var w=wire;if(w!=null) w.Paused=value;}
 
-        public void Decide(bool allow)
+        public void Decide(bool allow) {Decide(allow,false,false);}
+        public void Decide(bool allow,bool sound,bool input)
         {
             lock(gate)
             {
                 if(!waiting || stopped) return;
+                Granted=allow?Requested&(LanMedia.Runs|(sound?LanMedia.Audio:0)|(input?LanMedia.Input:0)):0;
                 accepted=allow;waiting=false;response.Set();
             }
         }
@@ -184,6 +208,7 @@ namespace WaterTubeDesktop
                 if(listener!=null) listener.Stop();
                 if(client!=null) client.Close();
             }
+            var active=Media;if(active!=null) active.Dispose();
         }
 
         void Start(Action work)
@@ -195,7 +220,7 @@ namespace WaterTubeDesktop
                 try { if(!stopped) work(); }
                 catch(EndOfStreamException) {result="本次串流已断开";}
                 catch(TimeoutException) {result="连接超时，请重新发起串流";}
-                catch(FormatException) {result="串流码无效，请复制完整的 WTL1 串流码";}
+                catch(FormatException) {result="串流码无效，请复制完整的 WTL2 或 WTL1 串流码";}
                 catch(AuthenticationException) {result="身份校验失败，请重新获取串流码";}
                 catch(CryptographicException) {result="无法创建本次串流的临时证书";}
                 catch(InvalidOperationException ex) {result=ex.Message;}
@@ -261,6 +286,11 @@ namespace WaterTubeDesktop
                             {
                                 tls.AuthenticateAsServer(cert,false,SslProtocols.Tls12,false);
                                 verified=invite.VerifyProof(tls);
+                                if(verified)
+                                {
+                                    Requested=tls.ReadByte();
+                                    verified=Requested>=0 && (Requested&~LanMedia.Supported)==0;
+                                }
                             }
                             catch(IOException) { }
                             catch(AuthenticationException) { }
@@ -285,10 +315,9 @@ namespace WaterTubeDesktop
                                 throw new UnauthorizedAccessException();
                             }
                             socket.ReceiveTimeout=12000;
-                            wire=new LanWire(OnStats);
+                            wire=new LanWire(OnStats,this);
                             tls.WriteByte(1);
                             if(stopped) return;
-                            OnStreaming();
 #if LAN_CHECKS
                             if(Synthetic==null) throw new InvalidOperationException("Missing synthetic source");
                             wire.Send(tls,settings,Synthetic,()=>stopped);
@@ -335,14 +364,14 @@ namespace WaterTubeDesktop
                     {
                         tls.AuthenticateAsClient("WaterTube Local",null,SslProtocols.Tls12,false);
                         invite.Prove(tls);
+                        if(!invite.Legacy) tls.WriteByte(LanMedia.Supported);
                         socket.ReceiveTimeout=37000;
                         OnNote("等待对方在本机允许，最长 30 秒");
                         int decision=tls.ReadByte();
                         if(decision<0) throw new EndOfStreamException();
                         if(decision!=1) throw new UnauthorizedAccessException();
                         socket.ReceiveTimeout=12000;
-                        wire=new LanWire(OnStats);
-                        OnStreaming();
+                        wire=new LanWire(OnStats,this,invite.Legacy);
                         wire.Receive(tls,OnFrame,OnBlank,()=>stopped);
                     }
                 }

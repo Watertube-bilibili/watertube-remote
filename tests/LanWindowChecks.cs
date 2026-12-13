@@ -221,18 +221,28 @@ internal static class LanWindowChecks
                 Volatile.Read(ref captures)==0,"Waiting state exposed a frame or invitation");
             sender.Layout();receiver.Layout();
         }
-        public void Accept(Window receiver)
+        public void Accept(Window receiver,bool play=false)
         {
-            sender.Click("允许观看");
+            var sound=sender.Get<CheckBox>("shareSound");
+            var input=sender.Get<CheckBox>("shareInput");
+            Check(sound.Visible && input.Visible && sound.Checked && !input.Checked,
+                "Permissions were hidden or input was granted by default");
+            input.Checked=play;
+            sender.Click("允许本次串流");
             Wait(()=>receiver.HasFrame && sender.Panel("pause").Visible,"No approved frame");
             Check(receiver.Panel("viewer").Visible && receiver.Green() && Volatile.Read(ref captures)>0,
                 "Synthetic image did not reach the viewer");
+            Wait(()=>receiver.Link.Granted==(play?7:5),"Unexpected grant flags");
+            Check(receiver.Panel("mute").Enabled && receiver.Panel("control").Enabled==play &&
+                sender.Panel("revokeInput").Visible==play && sender.Panel("revokeSound").Visible,
+                "Grant controls are not in sync");
             sender.Layout();receiver.Layout();
         }
         public void Pause(Window receiver)
         {
             sender.Click("暂停串流");
             Wait(()=>link.Paused && !receiver.HasFrame && receiver.ScreenView.Text.Contains("暂停"),"No pause/clear");
+            Check(!receiver.Get<LanGameSender>("game").Enabled,"Paused input remained enabled");
             int before=Volatile.Read(ref captures);
             Thread.Sleep(130);Application.DoEvents();
             Check(before==Volatile.Read(ref captures) && !receiver.HasFrame && !receiver.Green(),"Frame remained visible during pause");
@@ -275,13 +285,26 @@ internal static class LanWindowChecks
             using(var attempt=new Attempt(host))
             {
                 Check(old!=attempt.Invite,"Invitation reused after denial");
-                attempt.Join(viewer);attempt.Accept(viewer);
+                attempt.Join(viewer);attempt.Accept(viewer,true);
+                viewer.Click("有声");Check(viewer.Link.Media.Muted,"Mute ignored");
+                viewer.Click("静音");Check(!viewer.Link.Media.Muted,"Unmute ignored");
+                viewer.Click("绝对");Check(viewer.Get<LanGameSender>("game").Relative,"Relative mouse ignored");
+                viewer.Click("相对");viewer.Click("可控");
+                Check(!viewer.Get<LanGameSender>("game").Enabled,"View-only still controls");
+                viewer.Click("只看");
+                Check(viewer.Get<LanGameSender>("game").Enabled,"Control toggle ignored");
                 var normal=viewer.Bounds;
                 viewer.Key(Keys.F11,true);viewer.Key(Keys.F11,true,true);viewer.Key(Keys.Escape,false);
                 Check(viewer.Bounds==normal,"Escape changed normal viewing bounds");
                 viewer.Click("全屏  F11");viewer.Key(Keys.F11,false);
                 viewer.MinimumView();
                 attempt.Pause(viewer);
+                host.Click("收回键鼠");
+                Wait(()=>!viewer.Panel("control").Enabled && !viewer.Get<LanGameSender>("game").Enabled,
+                    "Revocation left input enabled");
+                host.Click("关闭声音");
+                Wait(()=>!viewer.Panel("mute").Enabled && viewer.Link.Granted==4,"Revocation left sound enabled");
+                host.Layout();viewer.Layout();
                 viewer.Click("断开");attempt.End(viewer);
                 Check(!viewer.HasFrame && viewer.Bounds==initial && viewer.Panel("join").Visible,"Bad disconnect restore");
             }
