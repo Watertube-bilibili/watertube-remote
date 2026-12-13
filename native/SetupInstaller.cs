@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -18,180 +19,239 @@ namespace WaterTubeSetup
         public static extern bool SetProcessDPIAware();
     }
 
-    class InstallerForm : Form
+    // Setup compiles separately from the viewer. Keep native button, edit and
+    // check semantics while drawing the same rounded surfaces as the desktop.
+    class SetupSheet : Form
     {
-        private readonly TextBox _dirBox;
-        private readonly Label _spaceLabel;
-        private readonly Label _statusLabel;
-        private readonly ProgressBar _bar;
-        private readonly Button _browseBtn;
-        private readonly Button _installBtn;
-        private readonly CheckBox _desktopCheck;
-        private readonly CheckBox _startMenuCheck;
-        private readonly CheckBox _launchCheck;
-        private readonly double _payloadMb;
-
-        public InstallerForm()
+        protected static readonly Color Canvas = Color.FromArgb(243,246,251), Line = Color.FromArgb(220,228,241),
+            Ink = Color.FromArgb(24,39,68), Muted = Color.FromArgb(89,107,134), Blue = Color.FromArgb(30,97,230),
+            Field = Color.FromArgb(249,251,255);
+        protected readonly float scale;
+        protected int P(int n) { return (int)Math.Round(n*scale); }
+        protected Font Face(int size,bool bold=false)
         {
-            Text = "安装水管远控 · WaterTube Remote " + Program.Version;
-            _payloadMb = Program.GetPayloadSize() / (1024.0 * 1024.0);
-            bool vcReady = Program.HasVisualCpp();
-            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            ClientSize = new Size(560, 380);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.FromArgb(244, 247, 252);
-            Font = AppFonts.Create(9.5f);
+            return AppFonts.Create(P(size), bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+        }
+        protected Rectangle Box(int x,int y,int w,int h)
+        {
+            return Rectangle.FromLTRB(P(x),P(y),P(x+w),P(y+h));
+        }
+        protected T Put<T>(T c,int x,int y,int w,int h) where T:Control
+        {
+            c.Bounds=Box(x,y,w,h);
+            c.TabIndex=Controls.Count;
+            Controls.Add(c);
+            return c;
+        }
+        protected Label Caption(string text,int x,int y,int w,int h,Color color,int size=13,bool bold=false)
+        {
+            return Put(new Label { Text=text, UseMnemonic=false, AutoEllipsis=true, ForeColor=color,
+                BackColor=Color.Transparent, Font=Face(size,bold), TextAlign=ContentAlignment.MiddleLeft },x,y,w,h);
+        }
 
-            var headerPanel = new Panel
-            {
-                Dock = DockStyle.Top,
-                Height = 76,
-                BackColor = Color.White
-            };
+        protected void Round(Graphics g,Rectangle area,int radius,Color fill,Color border)
+        {
+            WaterTubeDesktop.Ink.Round(g,area,radius,fill,border);
+        }
 
-            var title = new Label
+        sealed class SheetButton : Button
+        {
+            internal bool Primary, Chrome, Danger;
+            bool hover, pressed;
+            public SheetButton()
             {
-                Text = "水管远控    WaterTube Remote",
-                Font = AppFonts.Create(14f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(11, 19, 36),
-                Location = new Point(24, 14),
-                AutoSize = true
-            };
-            var subtitle = new Label
+                FlatStyle=FlatStyle.Flat;
+                FlatAppearance.BorderSize=0;
+                Cursor=Cursors.Hand;
+                MouseEnter+=(s,e)=>{hover=true;Invalidate();};
+                MouseLeave+=(s,e)=>{hover=pressed=false;Invalidate();};
+                MouseDown+=(s,e)=>{pressed=true;Invalidate();};
+                MouseUp+=(s,e)=>{pressed=false;Invalidate();};
+            }
+            protected override void OnPaint(PaintEventArgs e)
             {
-                Text = "Windows x64    /    v" + Program.Version + "    /    使用 HarmonyOS Sans" +
-                    (AppFonts.SystemInstalled ? "" : "（将为当前用户安装）"),
-                Font = AppFonts.Create(9f),
-                ForeColor = Color.FromArgb(71, 85, 105),
-                Location = new Point(26, 44),
-                AutoSize = true
-            };
-            headerPanel.Controls.Add(title);
-            headerPanel.Controls.Add(subtitle);
+                var form=(SetupSheet)Parent;
+                Color fill=!Enabled ? Line : Danger ? pressed ? Color.FromArgb(145,29,54) :
+                    hover ? Color.FromArgb(174,37,65) : Color.FromArgb(193,43,72) : Primary ? pressed ? Color.FromArgb(14,67,181) :
+                    hover ? Color.FromArgb(19,82,209) : Blue : pressed || hover ? Color.FromArgb(229,238,255) :
+                    Chrome ? BackColor : Color.White;
+                var fg=!Enabled ? Muted : Primary ? Color.White : Chrome ? Muted : Ink;
+                form.Round(e.Graphics,ClientRectangle,8,fill,Primary || Chrome ? fill : Line);
+                if(Focused && ShowFocusCues)
+                    form.Round(e.Graphics,Rectangle.Inflate(ClientRectangle,-form.P(3),-form.P(3)),6,fill,Primary ? Color.White : Blue);
+                TextRenderer.DrawText(e.Graphics,Text,Font,ClientRectangle,fg,
+                    TextFormatFlags.NoPrefix|TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine);
+            }
+        }
+        protected Button Command(string text,int x,int y,int width,int height,bool primary=false,bool chrome=false,bool danger=false)
+        {
+            return Put(new SheetButton {Text=text,Primary=primary,Chrome=chrome,Danger=danger,Font=Face(14,primary)},x,y,width,height);
+        }
+        protected CheckBox Choice(string title,int x,int width,bool enabled=true)
+        {
+            return Put(new RoundedCheck {Text=title,BackColor=Color.White,Checked=enabled,Enabled=enabled},x,217,width,36);
+        }
 
-            var dirLabel = new Label
+        protected SetupSheet(string title,int width,int height)
+        {
+            AutoScaleMode=AutoScaleMode.None;
+            using(var g=Graphics.FromHwnd(IntPtr.Zero))
             {
-                Text = "选择安装目录：",
-                ForeColor = Color.FromArgb(11, 19, 36),
-                Font = AppFonts.Create(9.5f, FontStyle.Bold),
-                Location = new Point(24, 96),
-                AutoSize = true
-            };
-
-            _dirBox = new TextBox
+                var area=Screen.PrimaryScreen.WorkingArea;
+                scale=Math.Min(g.DpiX/96f,Math.Min((area.Width-32)/548f,(area.Height-32)/352f));
+            }
+            WaterTubeDesktop.Ink.Scale=scale;
+            Text=title;
+            Font=Face(14);
+            FormBorderStyle=FormBorderStyle.None;
+            MaximizeBox=false;
+            DoubleBuffered=true;
+            StartPosition=FormStartPosition.CenterParent;
+            ClientSize=new Size(P(width),P(height));
+            BackColor=Canvas;
+            ForeColor=Ink;
+            WindowStyle.RoundClip(this,16);
+            var close=Command("×",width-46,12,32,32,false,true);
+            close.AccessibleName="关闭";
+            close.Font=Face(21);
+            close.DialogResult=DialogResult.Cancel;
+            close.Click+=(s,e)=>Close();
+            close.TabStop=false;
+            CancelButton=close;
+        }
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            const int WM_NCHITTEST=0x84,HTCLIENT=1,HTCAPTION=2;
+            if(m.Msg==WM_NCHITTEST && m.Result==(IntPtr)HTCLIENT &&
+                PointToClient(new Point(unchecked((int)m.LParam.ToInt64()))).Y<P(72))
+                m.Result=(IntPtr)HTCAPTION;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Round(e.Graphics,ClientRectangle,16,Canvas,Line);
+        }
+        protected void Report(string title,string message,bool failure)
+        {
+            using(var dialog=new SetupNotice(title,message,failure?NoticeKind.InstallError:NoticeKind.Done))
             {
-                Text = Program.GetSmartDefaultInstallDir(),
-                Location = new Point(24, 124),
-                Size = new Size(416, 28),
-                BackColor = Color.White
-            };
-            _dirBox.TextChanged += (s, e) => UpdateSpaceReadout();
+                dialog.ShowInTaskbar=false;
+                dialog.ShowDialog(this);
+            }
+        }
+    }
 
-            _browseBtn = new Button
+    enum NoticeKind { Done, InstallError, ConfirmRemoval, RemoveError }
+
+    sealed class SetupNotice : SetupSheet
+    {
+        internal SetupNotice(string title,string message,NoticeKind kind):base(title,456,192)
+        {
+            bool confirm=kind==NoticeKind.ConfirmRemoval;
+            bool failure=kind==NoticeKind.InstallError || kind==NoticeKind.RemoveError;
+            message=message.Replace("\r\n","\n").Replace("\n","\r\n");
+            int needed=TextRenderer.MeasureText(message,Font,new Size(P(402),int.MaxValue),
+                TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl).Height;
+            int body=Math.Min(156,Math.Max(42,(int)Math.Ceiling(needed/scale)+4));
+            ClientSize=new Size(P(456),P(body+150));
+            WindowStyle.RoundClip(this,16);
+            Caption(title,24,18,360,35,failure?Color.FromArgb(179,46,72):Ink,20,true);
+            var result=Put(new TextBox {Text=message,Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,
+                BackColor=Canvas,ForeColor=Ink,TabStop=false,ScrollBars=needed>P(body)?ScrollBars.Vertical:ScrollBars.None},
+                24,64,408,body);
+            EditMenu.Attach(result);
+            if(confirm)
             {
-                Text = "浏览...",
-                Location = new Point(448, 123),
-                Size = new Size(88, 29),
-                BackColor = Color.White,
-                FlatStyle = FlatStyle.Flat
-            };
-            _browseBtn.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
-            _browseBtn.Click += (s, e) => BrowseFolder();
-
-            _spaceLabel = new Label
+                var cancel=Command("取消",206,body+88,100,40);
+                cancel.DialogResult=DialogResult.Cancel;
+                CancelButton=cancel;
+                // Enter and Escape are both safe until the user explicitly selects removal.
+                AcceptButton=cancel;
+                ActiveControl=cancel;
+                var remove=Command("确认卸载",318,body+88,114,40,true,danger:true);
+                remove.DialogResult=DialogResult.Yes;
+            }
+            else
             {
-                Location = new Point(24, 158),
-                Size = new Size(512, 22),
-                Font = AppFonts.Create(8.5f),
-                ForeColor = Color.FromArgb(71, 85, 105)
-            };
+                var ok=Command(kind==NoticeKind.InstallError?"返回安装":failure?"关闭":"完成",318,body+88,114,40,true);
+                ok.DialogResult=DialogResult.OK;
+                AcceptButton=ok;
+                ActiveControl=ok;
+            }
+        }
+    }
 
-            _desktopCheck = new CheckBox
+    class InstallerForm : SetupSheet
+    {
+        readonly TextBox _dirBox;
+        readonly Label _spaceLabel, _statusLabel;
+        readonly Button _browseBtn, _installBtn;
+        readonly CheckBox _desktopCheck, _startMenuCheck, _launchCheck;
+        readonly double _payloadMb;
+        readonly LinkLabel vcLink;
+        int progress;
+
+        public InstallerForm() : base("安装水管远控 · WaterTube Remote " + Program.Version,548,352)
+        {
+            _payloadMb=Program.GetPayloadSize()/(1024.0*1024.0);
+            bool vcReady=Program.HasVisualCpp();
+            StartPosition=FormStartPosition.CenterScreen;
+            Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            var minimize=Command("−",464,12,32,32,false,true);
+            minimize.AccessibleName="最小化";
+            minimize.TabStop=false;
+            minimize.Font=Face(19);
+            minimize.Click+=(s,e)=>WindowState=FormWindowState.Minimized;
+            Caption("安装水管远控",82,14,360,32,Ink,22,true);
+            Caption("WaterTube Remote    ·    Windows x64    ·    v"+Program.Version,83,47,368,22,Muted,13);
+
+            Caption("安装位置",40,101,90,27,Ink,15,true);
+            _spaceLabel=Caption("",134,101,374,27,Muted,12);
+            _spaceLabel.TextAlign=ContentAlignment.MiddleRight;
+            _dirBox=Put(new TextBox {Text=Program.GetSmartDefaultInstallDir(),AccessibleName="安装目录",
+                BackColor=Field,ForeColor=Ink,BorderStyle=BorderStyle.None},52,144,340,24);
+            EditMenu.Attach(_dirBox);
+            _dirBox.Top=P(156)-_dirBox.PreferredHeight/2;
+            _dirBox.TextChanged+=(s,e)=>UpdateSpaceReadout();
+            _dirBox.GotFocus+=(s,e)=>Invalidate();
+            _dirBox.LostFocus+=(s,e)=>Invalidate();
+            _browseBtn=Command("浏览",416,136,92,40);
+            _browseBtn.BackColor=Color.White;
+            _browseBtn.Click+=(s,e)=>BrowseFolder();
+
+            _desktopCheck=Choice("桌面快捷方式",37,143);
+            _startMenuCheck=Choice("添加到开始菜单",197,163);
+            _launchCheck=Choice("完成后启动",392,118,vcReady);
+            _statusLabel=Caption(vcReady ? AppFonts.SystemInstalled ? "已检测到鸿蒙黑体" : "将为当前用户安装鸿蒙黑体" :
+                "请先安装 Visual C++ x64 运行库",23,vcReady?294:282,239,30,Muted);
+            if(!vcReady)
             {
-                Text = "创建桌面快捷方式",
-                Checked = true,
-                Location = new Point(24, 192),
-                Size = new Size(220, 26)
-            };
-
-            _startMenuCheck = new CheckBox
-            {
-                Text = "创建开始菜单快捷方式",
-                Checked = true,
-                Location = new Point(260, 192),
-                Size = new Size(240, 26)
-            };
-
-            _launchCheck = new CheckBox
-            {
-                Text = "安装完成后启动水管远控",
-                Checked = vcReady,
-                Enabled = vcReady,
-                Location = new Point(24, 224),
-                Size = new Size(440, 26)
-            };
-
-            _statusLabel = new Label
-            {
-                Text = vcReady ? "准备就绪" : "运行前请先安装 Microsoft Visual C++ x64 运行库。",
-                Location = new Point(24, 264),
-                Size = new Size(386, 26),
-                Font = AppFonts.Create(9f),
-                ForeColor = Color.FromArgb(51, 65, 85)
-            };
-
-            var vcLink = new LinkLabel
-            {
-                Text = "下载运行库",
-                Location = new Point(424, 264),
-                AutoSize = true,
-                Visible = !vcReady
-            };
-            vcLink.LinkClicked += (s, e) => Process.Start("https://aka.ms/vs/17/release/vc_redist.x64.exe");
-
-            _bar = new ProgressBar
-            {
-                Location = new Point(24, 292),
-                Size = new Size(512, 16),
-                Style = ProgressBarStyle.Blocks
-            };
-
-            _installBtn = new Button
-            {
-                Text = "立即安装",
-                BackColor = Color.FromArgb(0, 88, 214),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Font = AppFonts.Create(10f, FontStyle.Bold),
-                Location = new Point(406, 324),
-                Size = new Size(130, 38),
-                Cursor = Cursors.Hand
-            };
-            _installBtn.FlatAppearance.BorderSize = 0;
-            _installBtn.Click += (s, e) => RunInstallGui();
-
-            var cancelBtn = new Button
-            {
-                Text = "取消",
-                BackColor = Color.White,
-                ForeColor = Color.FromArgb(51, 65, 85),
-                FlatStyle = FlatStyle.Flat,
-                Location = new Point(304, 324),
-                Size = new Size(92, 38)
-            };
-            cancelBtn.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
-            cancelBtn.Click += (s, e) => Close();
-
-            Controls.AddRange(new Control[]
-            {
-                headerPanel, dirLabel, _dirBox, _browseBtn, _spaceLabel,
-                _desktopCheck, _startMenuCheck, _launchCheck, vcLink,
-                _statusLabel, _bar, cancelBtn, _installBtn
-            });
-
+                vcLink=Put(new LinkLabel {Text="下载运行库",LinkColor=Blue,LinkBehavior=LinkBehavior.HoverUnderline},23,315,126,26);
+                vcLink.LinkClicked+=(s,e)=>Process.Start("https://aka.ms/vs/17/release/vc_redist.x64.exe");
+            }
+            var cancel=Command("取消",289,291,94,42);
+            cancel.Click+=(s,e)=>Close();
+            _installBtn=Command("立即安装",395,291,133,42,true);
+            _installBtn.Click+=(s,e)=>RunInstallGui();
+            AcceptButton=_installBtn;
+            ActiveControl=_installBtn;
             UpdateSpaceReadout();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g=e.Graphics;
+            if(Icon!=null) g.DrawIcon(Icon,Box(24,20,44,44));
+            Round(g,Box(20,85,508,187),14,Color.White,Line);
+            Round(g,Box(40,136,364,40),8,Field,_dirBox!=null && _dirBox.Focused ? Blue : Line);
+            using(var pen=new Pen(Line)) g.DrawLine(pen,P(40),P(198),P(508),P(198));
+            if(progress>0)
+            {
+                Round(g,Box(23,333,222,5),3,Line,Line);
+                Round(g,Box(23,333,222*progress/100,5),3,Blue,Blue);
+            }
         }
 
         private void BrowseFolder()
@@ -232,14 +292,16 @@ namespace WaterTubeSetup
             string targetDir = _dirBox.Text.Trim();
             if (string.IsNullOrEmpty(targetDir))
             {
-                MessageBox.Show("请先选择安装目录。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                _statusLabel.Text = "请先选择安装目录。";
+                _dirBox.Focus();
                 return;
             }
 
             _installBtn.Enabled = false;
             _browseBtn.Enabled = false;
             _dirBox.Enabled = false;
-            _bar.Value = 35;
+            if (vcLink != null) vcLink.Visible = false;
+            progress = 35;
             _statusLabel.Text = "正在写入文件与注册快捷方式…";
             Refresh();
 
@@ -248,8 +310,9 @@ namespace WaterTubeSetup
                 string fontWarning;
                 targetDir = Program.PerformInstall(targetDir, _desktopCheck.Checked, _startMenuCheck.Checked, false,
                     out fontWarning);
-                _bar.Value = 100;
-                _statusLabel.Text = "安装完成！";
+                progress = 100;
+                _statusLabel.Text = "安装完成";
+                Refresh();
                 if (_launchCheck.Checked)
                 {
                     string exe = Path.Combine(targetDir, "WaterTubeRemote.exe");
@@ -258,9 +321,8 @@ namespace WaterTubeSetup
                         Process.Start(new ProcessStartInfo { FileName = exe, WorkingDirectory = targetDir });
                     }
                 }
-                MessageBox.Show("WaterTube Remote 已安装至：\n" + targetDir +
-                    (fontWarning == null ? "" : "\n\n" + fontWarning),
-                    "安装完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Report("安装完成", "水管远控已安装到\n" + targetDir +
+                    (fontWarning == null ? "" : "\n\n" + fontWarning), false);
                 Close();
             }
             catch (Exception ex)
@@ -268,7 +330,11 @@ namespace WaterTubeSetup
                 _installBtn.Enabled = true;
                 _browseBtn.Enabled = true;
                 _dirBox.Enabled = true;
-                MessageBox.Show("安装失败：" + ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                progress = 0;
+                if (vcLink != null) vcLink.Visible = true;
+                _statusLabel.Text = "安装未完成";
+                Invalidate();
+                Report("安装未完成", ex.Message, true);
             }
         }
     }
@@ -659,10 +725,21 @@ namespace WaterTubeSetup
     // the signed-in user's installation and keep their settings and downloads.
     static class Uninstaller
     {
+        static DialogResult Ask(string title,string message,NoticeKind kind)
+        {
+            using(var dialog=new SetupNotice(title,message,kind))
+            {
+                dialog.StartPosition=FormStartPosition.CenterScreen;
+                return dialog.ShowDialog();
+            }
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
-            const string title = "卸载水管远控";
+            try { NativeMethods.SetProcessDPIAware(); } catch { }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
             try
             {
                 string root = Program.NormalizeRoot(Program.InstalledDirectory());
@@ -671,9 +748,8 @@ namespace WaterTubeSetup
                 if (args.Length == 0)
                 {
                     if (!string.Equals(original, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)) return 2;
-                    if (MessageBox.Show("卸载 " + root + " 中的水管远控？\r\n个人设置和下载文件将保留。", title,
-                        MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-                        return 0;
+                    if (Ask("卸载水管远控？","个人设置和下载文件将保留。\r\n安装位置  " + root,
+                        NoticeKind.ConfirmRemoval) != DialogResult.Yes) return 0;
                     if (File.Exists(exe)) Program.EnsureClosed(exe);
                     // Run a temporary copy so the installed executable can be removed.
                     string temp = Path.Combine(Path.GetTempPath(), "WaterTube-Uninstall-" + Guid.NewGuid().ToString("N") + ".exe");
@@ -721,12 +797,12 @@ namespace WaterTubeSetup
                     try { Directory.Delete(dir, false); }
                     catch (IOException) { /* absent or still holds user files */ }
                 }
-                MessageBox.Show("水管远控已卸载。", title);
+                Ask("卸载完成","水管远控已卸载，个人设置和下载文件已保留。",NoticeKind.Done);
                 return 0;
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Ask("卸载未完成",ex.Message,NoticeKind.RemoveError);
                 return 1;
             }
         }

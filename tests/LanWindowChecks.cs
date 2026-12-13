@@ -16,21 +16,12 @@ using WaterTubeDesktop;
 namespace WaterTubeDesktop
 {
     // Keep the main application and remote desktop viewer out of the fixture.
-    // Only their launcher context and decorative path helper are needed to link.
+    // Supply only the launcher context and isolate clipboard access.
     partial class WaterTubeMainForm : Form
     {
         bool preview=true,sharing=false;
         bool Busy {get{return false;}}
         void Notice(string text) {throw new NotSupportedException();}
-    }
-    static class GlassGfx
-    {
-        public static GraphicsPath RoundRectPath(float x,float y,float w,float h,float r)
-        {
-            var path=new GraphicsPath();
-            path.AddRectangle(new RectangleF(x,y,w,h));
-            return path;
-        }
     }
     static class Clipboard
     {
@@ -128,6 +119,55 @@ internal static class LanWindowChecks
             Check(!form.TopLevel && !IsWindowVisible(form.Handle) && !form.CanFocus,"Window escaped hidden host");
             CheckLayout(form);
         }
+        public void Choices()
+        {
+            Check(Panel("offerPad") is RoundedCheck,"System checkbox leaked into setup");
+            foreach(var name in new[]{"devices","monitors","limits","rate","quality"})
+            {
+                var field=Get<LanChoice>(name);
+                int initial=field.SelectedIndex;
+                Check(initial>=0 && field.TabStop && field.AccessibilityObject.Role==AccessibleRole.ComboBox &&
+                    field.AccessibilityObject.Value==field.SelectedItem.ToString(),"Choice accessibility "+name);
+                using(var menu=field.Options())
+                {
+                    Check(menu.Items.Count==field.Items.Count,"Missing options "+name);
+                    // ToolStrip may collapse its width to that of the longest label,
+                    // clipping the selected row and checkmark on short labels.
+                    menu.Arrange();
+                    menu.Size=menu.GetPreferredSize(Size.Empty);
+                    MarkVisible(menu);menu.PerformLayout();
+                    Check(menu.ClientSize.Width>=field.Width-1,"Popup narrower than "+name);
+                    for(int i=0;i<field.Items.Count;i++)
+                    {
+                        var row=menu.Items[i].Bounds;
+                        Check(row.Left>=0 && row.Width>0 && row.Right<=menu.ClientSize.Width,
+                            "Clipped "+name+" row "+row+" in "+menu.ClientSize);
+                        Check(((ToolStripMenuItem)menu.Items[i]).Checked==(i==initial),"Wrong checkmark "+name);
+                    }
+                    menu.Items[0].PerformClick();
+                    Check(field.SelectedIndex==0 && field.Text==field.Items[0].ToString(),"Click failed "+name);
+                }
+                field.SelectedIndex=initial;
+            }
+            var rate=Get<LanChoice>("rate");
+            var process=typeof(LanChoice).GetMethod("ProcessCmdKey",Hidden);
+            foreach(var key in new[]{Keys.End,Keys.Up,Keys.Home,Keys.Down})
+            {
+                int expected=key==Keys.End?6:key==Keys.Up?5:key==Keys.Home?0:1;
+                Check((bool)process.Invoke(rate,new object[]{new Message(),key}) &&
+                    rate.SelectedIndex==expected && rate.Text==rate.Items[expected].ToString(),"Choice key "+key);
+            }
+            var digit=new KeyPressEventArgs('9');
+            typeof(LanChoice).GetMethod("OnKeyPress",Hidden).Invoke(rate,new object[]{digit});
+            Check(digit.Handled && rate.Text=="90 FPS","Type-to-select failed");
+            var network=Get<LanChoice>("devices");
+            string label="172.16.0.1    "+new string('A',100);
+            network.Items.Add(label);
+            network.SelectedIndex=network.Items.Count-1;
+            using(var image=new Bitmap(network.Width,network.Height)) network.DrawToBitmap(image,network.ClientRectangle);
+            Check(network.AccessibilityObject.Value==label,"Truncated the underlying interface name");
+            Layout();
+        }
         static ActionButton Find(Control parent,string text)
         {
             foreach(Control child in parent.Controls)
@@ -189,12 +229,12 @@ internal static class LanWindowChecks
         public Attempt(Window host)
         {
             sender=host;
-            var devices=host.Get<ComboBox>("devices");
+            var devices=host.Get<LanChoice>("devices");
             Check(devices.Items.Count==1 && ((LanInterface)devices.SelectedItem).Address.Equals(IPAddress.Loopback),
                 "Expected a loopback-only sender");
-            host.Get<ComboBox>("limits").SelectedIndex=0;
-            host.Get<ComboBox>("rate").SelectedIndex=0;
-            var display=host.Get<Screen[]>("displays")[host.Get<ComboBox>("monitors").SelectedIndex];
+            host.Get<LanChoice>("limits").SelectedIndex=0;
+            host.Get<LanChoice>("rate").SelectedIndex=0;
+            var display=host.Get<Screen[]>("displays")[host.Get<LanChoice>("monitors").SelectedIndex];
             var dimensions=new LanOptions(display.Bounds,720,30,80);
             source=new Bitmap(dimensions.Width,dimensions.Height,PixelFormat.Format32bppRgb);
             using(var g=Graphics.FromImage(source)) g.Clear(Color.Lime);
@@ -228,6 +268,7 @@ internal static class LanWindowChecks
             Check(sound.Visible && input.Visible && sound.Checked && !input.Checked,
                 "Permissions were hidden or input was granted by default");
             var pad=sender.Get<CheckBox>("sharePad");
+            Check(pad is RoundedCheck && sound is RoundedCheck && input is RoundedCheck,"System checkbox in consent");
             Check(pad.Visible && !pad.Checked && Invite.StartsWith("WTL3-"),"Missing or default-on gamepad");
             pad.Checked=input.Checked=play;
             sender.Click("允许本次串流");
@@ -382,6 +423,7 @@ internal static class LanWindowChecks
                 Ink.Scale=scale;Ink.Night=!Ink.Night;
                 using(var window=new Window())
                 {
+                    window.Choices();
                     window.Click("接收画面");window.Layout();
                     window.Click("发送画面");window.Layout();
                 }
@@ -389,7 +431,7 @@ internal static class LanWindowChecks
             Ink.Scale=1;
             PhysicalController();Exercise();
             Check(WaterTubeDesktop.Clipboard.Attempts==0,"Unexpected clipboard request");
-            Console.WriteLine("[lan-window] Hidden loopback UI, six scales, denial, video, pause/resume, fullscreen, reconnect and shutdown passed.");
+            Console.WriteLine("[lan-window] Hidden choices, keyboard, accessibility, six scales, denial, video, pause/resume, fullscreen, reconnect and shutdown passed.");
             return 0;
         }
         catch(Exception error) {Console.Error.WriteLine(error);return 1;}

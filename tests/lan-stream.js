@@ -26,7 +26,7 @@ function run(dir) {
   const files = ['HarmonyOS_Sans_SC_Regular.ttf', 'HarmonyOS_Sans_SC_Bold.ttf', 'LICENSE.txt'];
   execFileSync('tar.exe', ['-a', '-cf', payload, '-C', path.join(root, 'public'),
     ...files.map(name => 'fonts/' + name)], options);
-  check('FontChecks', ['AppFonts', 'SetupInstaller'], [
+  check('FontChecks', ['AppFonts', 'Ink', 'PopupMenu', 'SetupInstaller'], [
     '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', '/r:Microsoft.CSharp.dll',
     '/resource:' + payload + ',Payload.zip'
   ]);

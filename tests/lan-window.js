@@ -8,7 +8,8 @@ const { compile, nativeDir, root } = require('../scripts/build-native');
 function run(dir) {
   // The only transport linked here is the LAN_CHECKS loopback implementation.
   // Neither desktop capture module nor the main application's entry point is included.
-  const modules = ['AppFonts', 'WorkbenchControls', 'LanFrames', 'LanWire', 'LanStream', 'LanRuns', 'LanMedia', 'LanGameInput', 'LanPadReader', 'LanStreamWindow'];
+  const modules = ['AppFonts', 'Ink', 'WorkbenchControls', 'PopupMenu', 'SheetDialog', 'LanChoices', 'LanFrames', 'LanWire',
+    'LanStream', 'LanRuns', 'LanMedia', 'LanGameInput', 'LanPadReader', 'LanStreamWindow'];
   const sources = modules.map(name => path.join(nativeDir, name + '.cs'));
   const exe = path.join(dir, 'LanWindowChecks.exe');
   const fonts = path.join(dir, 'fonts');

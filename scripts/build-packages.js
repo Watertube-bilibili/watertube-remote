@@ -74,7 +74,7 @@ function packageWindows(stage) {
   const files = fs.readdirSync(payload, { recursive: true })
     .filter(item => fs.statSync(path.join(payload, item)).isFile());
   fs.writeFileSync(manifest, files.join('\n') + '\n');
-  const installerSource = ['SetupInstaller.cs', 'AppFonts.cs'].map(name => path.join(nativeDir, name));
+  const installerSource = ['SetupInstaller.cs', 'AppFonts.cs', 'Ink.cs', 'PopupMenu.cs'].map(name => path.join(nativeDir, name));
   const commonFlags = [
     '/target:winexe', '/win32icon:' + icoFile,
     '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', '/r:Microsoft.CSharp.dll'

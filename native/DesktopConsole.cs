@@ -20,13 +20,17 @@ namespace WaterTubeDesktop
                 ShowInTaskbar=false,Icon=Icon,BackColor=Ink.Canvas,ForeColor=Ink.Text,AutoScaleMode=AutoScaleMode.None,
                 Font=Ink.Face(14),ClientSize=new Size(P(630),P(446))};
             window.MinimumSize=new Size(P(520),P(360));
-            var body=new TextBox { Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BorderStyle=BorderStyle.None,
-                BackColor=Ink.Sheet,ForeColor=Ink.Text,Font=Ink.Face(15,false),AccessibleName="命令结果" };
-            var field=new TextBox {MaxLength=64,BorderStyle=BorderStyle.FixedSingle,Font=Ink.Face(17,false),
-                ForeColor=Ink.Text,BackColor=Ink.Sheet,AccessibleName="输入水管命令"};
-            var hint=new Label {Text="仅执行水管内置命令    ↑ ↓ 历史记录    Enter 执行    Esc 关闭",ForeColor=Ink.Muted};
-            var run=ButtonFor(window,"执行","",()=>{},"primary");
-            window.Controls.AddRange(new Control[]{body,field,hint});
+            WindowStyle.Apply(window);
+            var output=new MemoBox(24000) {BackColor=Ink.Canvas};
+            var body=output.Editor;body.ReadOnly=true;body.AccessibleName="命令结果";
+            body.BackColor=Ink.Sheet;
+            var commandLine=new MemoBox(64,true) {BackColor=Ink.Canvas};
+            var field=commandLine.Editor;field.AccessibleName="输入水管命令";
+            field.BackColor=Ink.Sheet;
+            var hint=new Label {Text="仅支持内置命令      ↑ ↓ 历史记录      Enter 执行      Esc 关闭",Font=Ink.Face(13),
+                ForeColor=Ink.Muted,TextAlign=ContentAlignment.MiddleLeft};
+            var run=ButtonFor(window,"执行","\uE768",()=>{},"primary");
+            window.Controls.AddRange(new Control[]{output,commandLine,hint});
             var history=new List<string>();int position=0;
             consoleLog=message=>
             {
@@ -70,9 +74,9 @@ namespace WaterTubeDesktop
             {
                 int w=(int)(window.ClientSize.Width/Ink.Scale),h=(int)(window.ClientSize.Height/Ink.Scale);
                 Place(hint,18,14,w-36,28);
-                Place(body,18,52,w-36,h-134);
-                Place(field,18,h-56,w-151,34);
-                Place(run,w-117,h-64,99,42);
+                Place(output,18,52,w-36,h-128);
+                Place(commandLine,18,h-62,w-147,44);
+                Place(run,w-117,h-62,99,44);
             };
             window.Resize+=(s,e)=>layout();
             window.Shown+=(s,e)=>{layout();consoleLog(LocalCommand("help"));field.Focus();};

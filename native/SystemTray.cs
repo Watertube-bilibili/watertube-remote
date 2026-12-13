@@ -6,7 +6,7 @@ namespace WaterTubeDesktop
     partial class WaterTubeMainForm
     {
         NotifyIcon tray;
-        ContextMenuStrip trayMenu;
+        PopupMenu trayMenu;
         ToolStripItem trayStatus, trayOpen, trayPause, trayDisconnect, trayStopSharing;
         ActionButton toTray;
         bool trayReady, trayTipShown, exitRequested, restoringWindow, consoleWasVisible;
@@ -14,17 +14,16 @@ namespace WaterTubeDesktop
 
         void InitializeTray()
         {
-            trayMenu=new ContextMenuStrip { Font=Font, ShowImageMargin=false };
-            trayStatus=trayMenu.Items.Add("水管远控");
-            trayStatus.Enabled=false;
+            trayMenu=new PopupMenu(true) {MinimumRowWidth=211};
+            trayStatus=trayMenu.AddHeader("水管远控","\uE7F4");
             trayMenu.Items.Add(new ToolStripSeparator());
-            trayOpen=trayMenu.Items.Add("打开主窗口",null,(s,e)=>RestoreFromTray());
-            trayPause=trayMenu.Items.Add("暂停共享",null,(s,e)=>ToggleSharingPause());
-            trayDisconnect=trayMenu.Items.Add("断开会话",null,(s,e)=>DisconnectFromTray());
-            trayStopSharing=trayMenu.Items.Add("关闭共享",null,(s,e)=>StopSharingFromTray());
+            trayOpen=trayMenu.AddOption("打开主窗口",RestoreFromTray,false,"\uE8A7");
+            trayPause=trayMenu.AddOption("暂停共享",ToggleSharingPause,false,"\uE769");
+            trayDisconnect=trayMenu.AddOption("断开会话",DisconnectFromTray,false,"\uE8CD");
+            trayStopSharing=trayMenu.AddOption("关闭共享",StopSharingFromTray,false,"\uE71A");
             trayMenu.Items.Add(new ToolStripSeparator());
             // Don't dispose the persistent menu while WinForms is dispatching a click.
-            trayMenu.Items.Add("退出水管远控",null,(s,e)=>Post(ExitApplication));
+            trayMenu.AddOption("退出水管远控",()=>Post(ExitApplication),false,"\uE7E8",danger:true);
             trayMenu.Opening+=(s,e)=>RefreshTray();
             tray=new NotifyIcon { Icon=Icon, Text="水管远控", ContextMenuStrip=trayMenu };
             tray.MouseClick+=(s,e)=>{if(e.Button==MouseButtons.Left) RestoreFromTray();};
@@ -72,7 +71,8 @@ namespace WaterTubeDesktop
             trayStatus.Text=state;
             trayOpen.Text=waiting?"查看连接请求":"打开主窗口";
             trayPause.Visible=hosting;
-            trayPause.Text=hosting && active.Paused?"继续共享":"暂停共享";
+            bool paused=hosting && active.Paused;
+            PopupMenu.UpdateItem(trayPause,paused?"继续共享":"暂停共享",paused?"\uE768":"\uE769");
             trayDisconnect.Enabled=Busy;
             if(waiting) trayDisconnect.Text="拒绝本次请求";
             else trayDisconnect.Text=Busy && !connected?"取消连接":"断开会话";

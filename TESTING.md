@@ -1,4 +1,4 @@
-# 水管远控 1.6.0 回归测试
+# 水管远控 1.6.1 回归测试
 
 ## 在隔离目录里验收
 
@@ -42,6 +42,12 @@ npm run test:peer
 
 串流回环测试使用合成画面。给进程设置环境变量 `WT_LAN_BENCH_SECONDS=30` 可分别加测两个分辨率的持续帧率，支持 1 到 300 秒。计时包含压缩、加密传输与解码，未计入实际桌面采集、物理网络、窗口绘制和显示器。离屏采集用内存设备上下文和模拟光标，字体注册用临时目录和字典。自动化不读取用户桌面，不向真实桌面注入键鼠，也不写入真实字体注册项。
 
+## Windows 菜单与弹窗
+
+- 在隐藏窗口测试密码选项反复开合、托盘菜单复用、右键不触发确认、文本滚动和小屏弹窗。
+- 以 87.5%、100%、125%、150%、175% 和 200% 六档缩放检查画质、调控、键盘、串流选项和悬浮栏。检查选中标记和右栏说明是否越界，验证实际点击与键盘选择、取消及重新打开。
+- 真机复核时，将远控窗口拖至不同缩放的副屏，分别用鼠标和键盘打开菜单，确认 Esc 关闭、共享状态和文本框操作正常。
+
 ## 游戏串流与安卓验证
 
 - `node tests/lan-audio.js` 用合成波形检查重采样、单声道和多声道混音、定长分包及排队上限。没有打开真实麦克风。
@@ -56,7 +62,7 @@ npm run test:peer
 
 ## 两台 Windows 电脑手动验收
 
-以下步骤需要在两台已获授权的 Windows x64 电脑上执行。两端均使用 1.6.0，接入同一可信 IPv4 子网，在发送端准备无敏感信息的测试画面。记录两端配置、显示器分辨率、网络类型和实际结果。
+以下步骤需要在两台已获授权的 Windows x64 电脑上执行。两端均使用 1.6.1，接入同一可信 IPv4 子网，在发送端准备无敏感信息的测试画面。记录两端配置、显示器分辨率、网络类型和实际结果。
 
 1. **检查独立串流入口。** 保持普通远控共享和局域网发现关闭，不连接信令服务器。两端从侧栏打开「局域网串流」。发送端选择网卡和显示器，将本次 `WTL3-` 或 `WTL2-` 串流码私下交给观看端。
 2. **检查审批。** 先拒绝一次，再用新码重试。确认同意前没有画面，观看端取消后请求消失。另测发码后超过 2 分钟才加入、收到请求后超过 30 秒未确认，两种情况均应结束等待。
@@ -68,10 +74,10 @@ npm run test:peer
 
 ## 发布检查
 
-按 [Android](https://github.com/Watertube-bilibili/watertube-remote/blob/v1.6.0/android/README.md) 与 [macOS](https://github.com/Watertube-bilibili/watertube-remote/blob/v1.6.0/macos/README.md) 的说明构建通用包。保留 Android 构建日志中的签名校验结果。使用 Python 3.12 运行下列命令，目标必须是独立的公开发布目录。
+按 [Android](https://github.com/Watertube-bilibili/watertube-remote/blob/v1.6.1/android/README.md) 与 [macOS](https://github.com/Watertube-bilibili/watertube-remote/blob/v1.6.1/macos/README.md) 的说明构建通用包。保留 Android 构建日志中的签名校验结果。使用 Python 3.12 运行下列命令，目标必须是独立的公开发布目录。
 
 ```powershell
-python scripts/verify-release.py dist/v1.6.0
+python scripts/verify-release.py dist/v1.6.1
 ```
 
 脚本按固定清单检查七个公开文件，核对程序版本、安装器内嵌 ZIP、运行库摘要、Android 资源路径、两种 Mac 架构、网页资源和服务端源码。各包的鸿蒙黑体常规、粗体与 `LICENSE.txt` 应匹配预期 SHA-256。Android 和 Mac 的网页资源应与 `public/` 一致，入口页面只增加预期的内容安全策略。通用包不应带有私有服务器配置、私有服务器证书或访问令牌。

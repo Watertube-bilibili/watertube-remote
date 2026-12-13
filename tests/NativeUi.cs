@@ -98,6 +98,39 @@ namespace WaterTubeDesktop
             Console.WriteLine("[native-ui] dropdown clicks, cancel, quick enable, busy gate and two restarts passed");
         }
 
+        static void VerifyPanelBehavior()
+        {
+            int calls=0;
+            using(var action=new ActionButton())
+            {
+                action.Click+=(s,e)=>calls++;
+                var click=typeof(ActionButton).GetMethod("OnClick",BindingFlags.Instance|BindingFlags.NonPublic);
+                foreach(var button in new[]{MouseButtons.Right,MouseButtons.Middle,MouseButtons.Left})
+                    click.Invoke(action,new object[]{new MouseEventArgs(button,1,1,1,0)});
+                click.Invoke(action,new object[]{EventArgs.Empty});
+                Require(calls==2,"Only the primary button and keyboard can activate an action");
+            }
+            using(var popup=new SheetDialog("长文本测试",484,266))
+            {
+                var box=new MemoBox(500) {Bounds=new Rectangle(P(20),P(20),P(440),P(128))};
+                popup.Body.Controls.Add(box);
+                SimulateOpen(popup);
+                box.Value=String.Join("\r\n",new string('a',30).ToCharArray());
+                IntPtr handle=box.Editor.Handle;
+                box.Editor.Select(0,0);box.Editor.ScrollToCaret();
+                int first=box.Editor.GetCharIndexFromPosition(Point.Empty);
+                var scroll=typeof(Control).GetMethod("OnMouseWheel",BindingFlags.Instance|BindingFlags.NonPublic);
+                scroll.Invoke(box.Editor,new object[]{new HandledMouseEventArgs(MouseButtons.None,0,2,3,-120)});
+                if(SystemInformation.MouseWheelScrollLines!=0)
+                    Require(box.Editor.GetCharIndexFromPosition(Point.Empty)>first,"Cannot scroll a long memo");
+                Require(box.Editor.ContextMenuStrip is PopupMenu,"Memo still uses a system menu");
+                popup.FitTo(new Rectangle(-360,0,360,240));
+                Require(popup.Width<=360 && popup.Height<=240 && popup.Body.AutoScroll,"Oversized modal on secondary monitor");
+                Require(popup.Region!=null && popup.ClientRectangle.Contains(popup.Controls[1].Bounds),"Unreachable close button");
+            }
+            Console.WriteLine("[native-ui] Primary-click filtering, long memo scroll and small secondary display passed");
+        }
+
         static void VerifyWorkspaceFit()
         {
             var screens=new[]{new Size(800,556),new Size(1024,728),new Size(1366,720),new Size(1920,1040),new Size(3840,2080)};
@@ -225,6 +258,7 @@ namespace WaterTubeDesktop
         public static void RegressionUi()
         {
             var path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"menu-test-home");
+            VerifyPanelBehavior();
             VerifyPasswordMenu(path);
             VerifyTrayLifecycle(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"tray-test-home"));
             using(var previewForm=new WaterTubeMainForm(path,true))

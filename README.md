@@ -1,6 +1,6 @@
-# 水管远控 · WaterTube Remote 1.6.0
+# 水管远控 · WaterTube Remote 1.6.1
 
-**1.6.0**　Android 局域网串流新增屏幕手柄、蓝牙和 USB 手柄映射。LT 和 RT 可独立上滑调力度，也能切换为直按满力。Windows 可以接收手柄输入或转发本机 XInput 手柄。升级前请从托盘退出旧版，便携版在原目录解压可保留 data 里的设备码和设置。
+**1.6.1**　Windows 的密码选项、托盘、输入框右键、远控悬浮栏和串流下拉菜单统一使用鸿蒙黑体与圆角控件。菜单跟随浅色或深色主题。安装界面也已更新。升级前请从托盘退出旧版，便携版可覆盖解压到原目录，保留 data 里的设备码和设置。
 
 从 Windows、Mac、Android 或浏览器连接一台有人确认的 Windows 电脑。Windows 主界面用 WinForms 实现，双击即可启动。默认关闭共享、远端键鼠、文件接收和接力。
 
@@ -10,11 +10,11 @@
 
 | 平台 | 发行文件 | 可以做什么 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.0/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.0/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网串流、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
-| macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.0/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.0/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
-| Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.0/WaterTube-Remote-Android.apk) | 接收 Windows 游戏串流、常规控制，建议更新 Android System WebView |
-| Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.0/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |
-| 自建服务 | [服务端 ZIP](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.0/WaterTube-Server-Standalone.zip) | Node.js 20+，含信令、可选 TCP 中转和部署脚本 |
+| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网串流、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
+| macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
+| Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-Android.apk) | 接收 Windows 游戏串流、常规控制，建议更新 Android System WebView |
+| Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |
+| 自建服务 | [服务端 ZIP](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Server-Standalone.zip) | Node.js 20+，含信令、可选 TCP 中转和部署脚本 |
 
 Windows 需要 .NET Framework 4.8 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。便携版请完整解压再运行 `WaterTubeRemote.exe`。Windows 应用未做代码签名。Mac 包没有 Apple Developer ID 签名或公证，系统可能限制首次运行。Android 包已签名。可对照发行页 `SHA256SUMS.txt` 检查下载内容。
 
@@ -31,7 +31,7 @@ Windows 需要 .NET Framework 4.8 和 [Visual C++ x64 运行库](https://aka.ms/
 
 **手机手柄**　横屏时左侧红色 LT 和右侧绿色 RT 各自显示百分比。按住中间约 50%，往上滑加力，往下滑减力，松手归零。点工具栏「手柄」切到「直按扳机」，按下立刻 100%，松手为零。蓝牙或 USB 手柄先连到手机，在「手柄 → 实体手柄按键映射」里选择来源和目标即可互换，随时可以还原。
 
-**手机键鼠**　获准键鼠控制后，点「键鼠」隐藏屏幕手柄。左手按 WASD，右手在空白区域滑动转向，左右键、空格等支持多点操作。「直触」用于点选和拖动桌面。也可接外置键鼠，用「锁鼠」控制视角，手机返回键释放指针。轻点帧率区域收起工具栏。应用进入后台会断开串流。详见 [Android 操作说明](https://github.com/Watertube-bilibili/watertube-remote/blob/v1.6.0/android/README.md)。
+**手机键鼠**　获准键鼠控制后，点「键鼠」隐藏屏幕手柄。左手按 WASD，右手在空白区域滑动转向，左右键、空格等支持多点操作。「直触」用于点选和拖动桌面。也可接外置键鼠，用「锁鼠」控制视角，手机返回键释放指针。轻点帧率区域收起工具栏。应用进入后台会断开串流。详见 [Android 操作说明](https://github.com/Watertube-bilibili/watertube-remote/blob/v1.6.1/android/README.md)。
 
 **在 Windows 上玩**　获准手柄后点「手柄关」启用本机第一只可用的 XInput 手柄。工具栏可以静音、切换只看或控制、切换绝对定位或相对移动。F11 全屏，Esc 还原。键鼠仅在画面获得焦点时生效。相对模式按窗口内移动的距离转向，指针到边缘时需要移回。游戏若只接受专用设备、原始输入或更高权限输入，普通模拟键鼠可能无效。
 
@@ -131,4 +131,4 @@ npm start -- --check-server
 
 `--check-server` 使用本机保存的地址、证书指纹和令牌，完成一次信令登录和延迟检查。退出码 0 表示成功，2 表示没有设置服务器，3 表示连接、认证或应答失败。该命令不会开启共享。
 
-[测试范围和发布检查](https://github.com/Watertube-bilibili/watertube-remote/blob/main/TESTING.md) · [Android 构建](https://github.com/Watertube-bilibili/watertube-remote/blob/v1.6.0/android/README.md) · [macOS 构建](https://github.com/Watertube-bilibili/watertube-remote/blob/v1.6.0/macos/README.md) · [连接与权限设计](DESIGN.md) · [版本范围](PRODUCT.md)
+[测试范围和发布检查](https://github.com/Watertube-bilibili/watertube-remote/blob/main/TESTING.md) · [Android 构建](https://github.com/Watertube-bilibili/watertube-remote/blob/v1.6.1/android/README.md) · [macOS 构建](https://github.com/Watertube-bilibili/watertube-remote/blob/v1.6.1/macos/README.md) · [连接与权限设计](DESIGN.md) · [版本范围](PRODUCT.md)

@@ -360,7 +360,7 @@ namespace WaterTubeDesktop
                     else FinishRelay("接力码已生成，请只发给可信设备。",code);
                     break;
                 case "relay-offer":
-                    if (!Busy && MessageBox.Show(this,CleanName(Field(msg,"fromHostname")) + " 邀请你接手远程会话，是否接受？","接力邀请",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
+                    if (!Busy && SheetDialog.Confirm(this,"接力邀请",CleanName(Field(msg,"fromHostname"))+" 邀请你接手远程会话。","接受邀请"))
                         Claim(Field(msg,"batonCode"));
                     else SendWsJson(new Packet{{"type","relay-decline"},{"batonCode",Field(msg,"batonCode")}});
                     break;

@@ -29,7 +29,7 @@ namespace WaterTubeDesktop
         ActionButton manual,pause,share,connect,status,theme,accept,deny,copy,rotate,more,refresh,relay,pinMode,pinPreference;
         ActionButton streamButton,wakeButton;
         readonly ActionButton[] preferences=new ActionButton[6];
-        Entry target,secret,ws,token,wolName,wolMac,baton,fingerprint;
+        Entry target,secret,ws,token,wolName,wolMac,fingerprint;
         CheckBox control,files,handoff,preferRelay,lanSwitch;
         ListBox list,saved;
         string pin;
@@ -89,6 +89,8 @@ namespace WaterTubeDesktop
             ClientSize=workspace;
             string ico=Path.Combine(folder,"assets","icon.ico");
             Icon=File.Exists(ico)?new Icon(ico,48,48):SystemIcons.Application;
+            WindowStyle.Apply(this);
+            WindowStyle.Tooltips(tips);
             Build();
             ChangePage(0);
             ApplyTheme();
@@ -182,7 +184,7 @@ namespace WaterTubeDesktop
         }
         CheckBox Check(Control parent,string label,int y,bool initial,Action<bool> set)
         {
-            var box=new CheckBox {Text=" "+label,Checked=initial,BackColor=Color.Transparent,Cursor=Cursors.Hand};
+            var box=new RoundedCheck {Text=label,Checked=initial,SwitchStyle=true};
             palette.Add(()=>box.ForeColor=Ink.Text);
             Place(box,19,y,238,30);parent.Controls.Add(box);
             box.CheckedChanged+=(s,e)=>{set(box.Checked);Save();RefreshState();};
@@ -205,7 +207,8 @@ namespace WaterTubeDesktop
             {
                 if(e.Index<0 || e.Index>=rows.Items.Count) return;
                 bool selected=(e.State&DrawItemState.Selected)!=0;
-                using(var brush=new SolidBrush(selected?Ink.Soft:Ink.Sheet)) e.Graphics.FillRectangle(brush,e.Bounds);
+                using(var brush=new SolidBrush(Ink.Sheet)) e.Graphics.FillRectangle(brush,e.Bounds);
+                if(selected) Ink.Round(e.Graphics,Rectangle.Inflate(e.Bounds,-P(2),-P(1)),7,Ink.Soft,Color.Empty);
                 var rc=e.Bounds;rc.Inflate(-P(10),0);
                 TextRenderer.DrawText(e.Graphics,rows.Items[e.Index].ToString(),rows.Font,rc,selected?Ink.Blue:Ink.Text,
                     TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
@@ -368,36 +371,41 @@ namespace WaterTubeDesktop
         {
             if (Busy)return;
             if (anchor==pinMode && OptionalPin) {SetPinMode(0);return;}
-            BuildPasswordMenu().Show(anchor,0,anchor.Height);
+            BuildPasswordMenu().Show(anchor,0,anchor.Height+P(4));
         }
 
         PopupMenu BuildPasswordMenu()
         {
-            var menu=new PopupMenu {Font=Font};
-            string[] labels={"开启临时密码","仅下次免密码","始终免密码"};
-            for (int i=0;i<labels.Length;i++)
-            {
-                int mode=i;
-                var option=new ToolStripMenuItem(labels[i]) {Checked=mode==(skipNext?1:cfg.PinOff?2:0)};
-                option.Click+=(s,e)=>SetPinMode(mode);
-                menu.Items.Add(option);
-            }
+            var menu=new PopupMenu {MinimumRowWidth=255};
+            menu.AddOption("开启临时密码",()=>SetPinMode(0),!OptionalPin,"\uE72E",detail:"连接时验证本机临时密码");
+            menu.AddOption("仅下次免密码",()=>SetPinMode(1),skipNext,"\uE823",detail:"允许一次连接后自动恢复");
+            menu.AddOption("始终免密码",()=>SetPinMode(2),!skipNext && cfg.PinOff,"\uE785",detail:"每次连接仍需你在本机确认");
             return menu;
         }
 
+        SheetDialog BuildRelayEntry()
+        {
+            var popup=new SheetDialog("接力连接",368,166,"\uE71B");
+            var note=new Label {Text="输入对方提供的 6 位接力码",ForeColor=Ink.Muted,
+                TextAlign=ContentAlignment.MiddleLeft,UseMnemonic=false};
+            popup.Body.Controls.Add(note);Place(note,22,0,324,28);
+            Entry code=null;
+            Action submit=()=>{
+                string value=code.Value.Trim();
+                if(value.Length!=6) {note.Text="请填入完整的 6 位接力码";code.FocusField();return;}
+                Claim(value);popup.Close();
+            };
+            code=new Entry("接力码",6,false,submit);
+            popup.Body.Controls.Add(code);Place(code,22,37,324,44);
+            Place(ButtonFor(popup.Body,"取消","",popup.Close,"subtle"),118,102,95,40);
+            Place(ButtonFor(popup.Body,"确认接力","\uE72A",submit,"primary"),225,102,121,40);
+            popup.Shown+=(s,e)=>code.FocusField();
+            return popup;
+        }
         void OpenRelay()
         {
             if (Busy) return;
-            using(var popup=new Form {Text="接力连接",ClientSize=new Size(P(335),P(168)),StartPosition=FormStartPosition.CenterParent,
-                BackColor=Ink.Sheet,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false})
-            {
-                var text=Caption(popup,"输入对方提供的 6 位接力码");text.ForeColor=Ink.Text;Place(text,21,13,292,26);
-                Action action=()=>{Claim(baton.Value.Trim());popup.Close();};
-                baton=Input(popup,"接力码",6,false,action);Place(baton,21,49,292,42);
-                Place(ButtonFor(popup,"确认接力","",action,"primary"),21,104,292,42);
-                popup.ShowDialog(this);
-                palette.RemoveRange(palette.Count-2,2);
-            }
+            using(var popup=BuildRelayEntry()) popup.ShowDialog(this);
         }
         void PickDevice()
         {
@@ -481,6 +489,7 @@ namespace WaterTubeDesktop
         void ApplyTheme()
         {
             Ink.Night=cfg.Theme=="twilight";
+            WindowStyle.Refresh(this);
             BackColor=Ink.Canvas; rail.BackColor=Ink.Sheet;
             theme.Text=Ink.Night?"浅色模式":"深色模式";
             theme.Glyph=Ink.Night?"\uE706":"\uE708";

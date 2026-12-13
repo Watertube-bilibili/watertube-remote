@@ -91,67 +91,132 @@ namespace WaterTubeDesktop
 
         public void KeyboardMenu(Control anchor)
         {
-            var menu=new PopupMenu {Font=_main.Font};
-            menu.Items.Add(new ToolStripMenuItem(_viewOnly?"仅查看，键盘不可用":"实体键盘已启用") {Enabled=false});
-            if (!_viewOnly)
+            BuildKeyboardMenu().Show(anchor,0,anchor.Height);
+        }
+
+        internal PopupMenu BuildKeyboardMenu()
+        {
+            var menu=new PopupMenu();
+            menu.AddHeader(_viewOnly?"仅查看，键盘不可用":"实体键盘已启用","\uE765");
+            if(!_viewOnly)
             {
-                menu.Items.Add("输入中文或粘贴文本…",null,(s,e)=>TextEditor());
-                menu.Items.Add("电脑快捷键…",null,(s,e)=>ShortcutPanel());
+                menu.AddOption("发送文字",TextEditor,false,"\uE70F","支持中文粘贴");
+                menu.AddOption("电脑快捷键",ShortcutPanel,false,"\uE765","20 个常用操作");
                 menu.Items.Add(new ToolStripSeparator());
-                menu.Items.Add("显示桌面     Win+D",null,(s,e)=>Shortcut(91,68));
-                menu.Items.Add("切换窗口     Alt+Tab",null,(s,e)=>Shortcut(18,9));
-                menu.Items.Add("任务视图     Win+Tab",null,(s,e)=>Shortcut(91,9));
-                menu.Items.Add("全选           Ctrl+A",null,(s,e)=>Shortcut(17,65));
-                menu.Items.Add("复制           Ctrl+C",null,(s,e)=>Shortcut(17,67));
-                menu.Items.Add("粘贴           Ctrl+V",null,(s,e)=>Shortcut(17,86));
-                menu.Items.Add("松开所有远端按键",null,(s,e)=>{if(!_isDemo)_main.SendSessionInput(_sessionId,new Packet{{"type","releaseAll"}});});
+                menu.AddOption("显示桌面",()=>Shortcut(91,68),false,"\uE7F8","Win+D");
+                menu.AddOption("切换窗口",()=>Shortcut(18,9),false,"\uE8C4","Alt+Tab");
+                menu.AddOption("任务视图",()=>Shortcut(91,9),false,"\uE7C4","Win+Tab");
+                menu.AddOption("全选",()=>Shortcut(17,65),false,"\uE8B3","Ctrl+A");
+                menu.AddOption("复制",()=>Shortcut(17,67),false,"\uE8C8","Ctrl+C");
+                menu.AddOption("粘贴",()=>Shortcut(17,86),false,"\uE77F","Ctrl+V");
+                menu.AddOption("松开所有远端按键",ReleaseViewerInput,false,"\uE72C");
             }
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("水管命令行     Ctrl+Shift+K",null,(s,e)=>_main.OpenConsole());
-            menu.Show(anchor,0,anchor.Height);
+            menu.AddOption("水管命令行",_main.OpenConsole,false,"\uE756","Ctrl+Shift+K");
+            return menu;
+        }
+
+        static Rectangle Box(int x,int y,int w,int h)
+        {
+            return new Rectangle(Ink.Px(x),Ink.Px(y),Ink.Px(w),Ink.Px(h));
+        }
+
+        static Label Line(SheetDialog dialog,string text,int x,int y,int w,int h,bool strong=false)
+        {
+            var label=new Label {Text=text,Font=Ink.Face(13,strong),ForeColor=strong?Ink.Text:Ink.Muted,
+                UseMnemonic=false,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft,Bounds=Box(x,y,w,h)};
+            dialog.Body.Controls.Add(label);
+            return label;
+        }
+
+        static ActionButton PanelButton(SheetDialog dialog,string text,int x,int y,int w,int h,string mode,Action run)
+        {
+            var button=new ActionButton {Text=text,AccessibleName=text,Mode=mode,Bounds=Box(x,y,w,h)};
+            button.Click+=(s,e)=>run();
+            dialog.Body.Controls.Add(button);
+            return button;
         }
 
         void TextEditor()
         {
-            if (_viewOnly) return;
-            using(var dialog=new Form { Text="发送到对方当前输入位置",Font=Ink.Face(14),BackColor=Ink.Sheet,ForeColor=Ink.Text,
-                StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,
-                MinimizeBox=false,MaximizeBox=false,ClientSize=new Size(Ink.Px(484),Ink.Px(246))})
-            {
-                var editor=new TextBox {Multiline=true,MaxLength=500,AcceptsReturn=true,ScrollBars=ScrollBars.Vertical,
-                    BackColor=Ink.Canvas,ForeColor=Ink.Text,Bounds=new Rectangle(Ink.Px(20),Ink.Px(20),Ink.Px(444),Ink.Px(145))};
-                var counter=new Label {Text="0 / 500",Bounds=new Rectangle(Ink.Px(20),Ink.Px(190),Ink.Px(135),Ink.Px(28)),ForeColor=Ink.Muted};
-                editor.TextChanged+=(s,e)=>counter.Text=editor.Text.Length+" / 500";
-                var send=new ActionButton { Text="发送文字",Mode="primary",Bounds=new Rectangle(Ink.Px(306),Ink.Px(182),Ink.Px(158),Ink.Px(44)) };
-                send.Click+=(s,e)=>
+            if(_viewOnly) return;
+            using(var dialog=BuildTextEditor()) dialog.ShowDialog(this);
+        }
+
+        internal SheetDialog BuildTextEditor()
+        {
+            var dialog=new SheetDialog("发送文字",484,266,"\uE70F");
+            Line(dialog,"文字将输入到对方当前光标所在的位置。",22,0,440,28);
+            var memo=new MemoBox(500) {Bounds=Box(22,38,440,144)};
+            memo.Editor.AccessibleName="发送文字";
+            dialog.Body.Controls.Add(memo);
+            var counter=Line(dialog,"0 / 500",22,202,172,42);
+            memo.Editor.TextChanged+=(s,e)=>counter.Text=memo.Value.Length+" / 500";
+            PanelButton(dialog,"取消",232,202,92,42,"subtle",dialog.Close);
+            var send=PanelButton(dialog,"发送文字",334,202,128,42,"primary",()=>{
+                string text=memo.Value.Replace("\r\n","\n").Replace("\r","\n");
+                if(NativeHostEngine.TextInput(text).Length==0)
                 {
-                    string text=editor.Text.Replace("\r\n","\n").Replace("\r","\n");
-                    if(NativeHostEngine.TextInput(text).Length==0){counter.Text="请输入有效文字";return;}
-                    if(!_isDemo && !_viewOnly) _main.SendSessionInput(_sessionId,new Packet{{"type","text"},{"text",text}});
-                    dialog.Close();
-                };
-                dialog.Controls.AddRange(new Control[]{editor,counter,send});
-                dialog.ShowDialog(this);
-            }
+                    counter.Text="请输入有效文字";memo.Editor.Focus();return;
+                }
+                if(!_isDemo && !_viewOnly) _main.SendSessionInput(_sessionId,new Packet{{"type","text"},{"text",text}});
+                dialog.Close();
+            });
+            send.Glyph="\uE72A";
+            dialog.Shown+=(s,e)=>memo.Editor.Focus();
+            return dialog;
         }
 
         void ShortcutPanel()
         {
-            using(var dialog=new Form {Text="电脑快捷键",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(Ink.Px(532),Ink.Px(304)),
-                BackColor=Ink.Canvas,FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false})
+            if(_viewOnly) return;
+            using(var dialog=BuildShortcutPanel()) dialog.ShowDialog(this);
+        }
+
+        sealed class KeyCap : ActionButton
+        {
+            readonly string name,hint;
+            public KeyCap(string label,int[] keys)
             {
-                string[] labels={"全选","复制","粘贴","剪切","撤销","重做","保存","查找","新建标签","关闭标签","上个标签","下个标签","显示桌面","切换窗口","任务视图","资源管理器","Esc","Tab","Enter","Delete"};
-                int[][] codes={new[]{17,65},new[]{17,67},new[]{17,86},new[]{17,88},new[]{17,90},new[]{17,89},new[]{17,83},new[]{17,70},
-                    new[]{17,84},new[]{17,87},new[]{17,16,9},new[]{17,9},new[]{91,68},new[]{18,9},new[]{91,9},new[]{91,69},new[]{27},new[]{9},new[]{13},new[]{46}};
-                for(int i=0;i<labels.Length;i++)
-                {
-                    int[] keys=codes[i];
-                    var button=new ActionButton {Text=labels[i],Mode="subtle",Bounds=new Rectangle(Ink.Px(18+(i%4)*126),Ink.Px(16+(i/4)*56),Ink.Px(117),Ink.Px(46))};
-                    button.Click+=(s,e)=>Shortcut(keys);
-                    dialog.Controls.Add(button);
-                }
-                dialog.ShowDialog(this);
+                name=label;
+                hint=keys.Length==1?"":String.Join("+",Array.ConvertAll(keys,n=>
+                    n==17?"Ctrl":n==16?"Shift":n==18?"Alt":n==91?"Win":((Keys)n).ToString()));
+                AccessibleName=(label+" "+hint).Trim();
+                Mode="subtle";
             }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                base.OnPaint(e);
+                const TextFormatFlags flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|
+                    TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix;
+                var rect=ClientRectangle;
+                if(hint!="") rect.Offset(0,-Ink.Px(8));
+                TextRenderer.DrawText(e.Graphics,name,Font,rect,Ink.Text,flags);
+                if(hint=="") return;
+                rect.Offset(0,Ink.Px(17));
+                using(var font=Ink.Face(11))
+                    TextRenderer.DrawText(e.Graphics,hint,font,rect,Ink.Muted,flags);
+            }
+        }
+
+        internal SheetDialog BuildShortcutPanel()
+        {
+            var dialog=new SheetDialog("电脑快捷键",532,310,"\uE765");
+            Line(dialog,"点击按键发送到远程电脑，组合键会自动松开。",22,0,488,28);
+            string[] labels={"全选","复制","粘贴","剪切","撤销","重做","保存","查找",
+                "新建标签","关闭标签","上个标签","下个标签","显示桌面","切换窗口","任务视图","资源管理器","Esc","Tab","Enter","Delete"};
+            int[][] codes={new[]{17,65},new[]{17,67},new[]{17,86},new[]{17,88},new[]{17,90},new[]{17,89},new[]{17,83},new[]{17,70},
+                new[]{17,84},new[]{17,87},new[]{17,16,9},new[]{17,9},new[]{91,68},new[]{18,9},new[]{91,9},new[]{91,69},
+                new[]{27},new[]{9},new[]{13},new[]{46}};
+            for(int i=0;i<labels.Length;i++)
+            {
+                int[] keys=codes[i];
+                var button=new KeyCap(labels[i],keys)
+                    {Bounds=Box(22+i%4*124,32+i/4*54,116,i<16?48:42)};
+                button.Click+=(s,e)=>Shortcut(keys);
+                dialog.Body.Controls.Add(button);
+            }
+            return dialog;
         }
 
         public string RunViewerCommand(string[] words)

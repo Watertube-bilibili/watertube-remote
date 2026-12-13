@@ -63,21 +63,23 @@ namespace WaterTubeDesktop
             ChangePage(0);
             if (!sharing) { Notice("请先开启共享，将临时密码告知对方，再点「网页配对」");share.Focus();return; }
             if (DateTime.UtcNow<blocked) {Notice("配对失败次数过多，请稍后再试");return;}
-            using (var popup=new Form {Text="网页配对",ClientSize=new Size(P(548),P(356)),StartPosition=FormStartPosition.CenterParent,
-                BackColor=Ink.Sheet,ForeColor=Ink.Text,Font=Ink.Face(14),FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,Icon=Icon})
+            using (var popup=new SheetDialog("网页配对",548,305,"\uE774"))
             using (var gather=new Timer {Interval=5000})
             {
-                var heading=new Label {Text="粘贴对方生成的邀请",Font=Ink.Face(19,true)};
-                var help=new Label {Text="邀请以 WT1. 开头。仅与可信设备交换，配对码包含网络地址。"};
-                var box=new TextBox {Multiline=true,MaxLength=180000,ScrollBars=ScrollBars.Vertical,Font=Ink.Face(13,false),BackColor=Ink.Canvas,ForeColor=Ink.Text};
-                var note=new Label {Text="通过 STUN 尝试直连。收到连接请求后仍需本机允许。",ForeColor=Ink.Muted};
-                popup.Controls.AddRange(new Control[]{heading,help,box,note});
-                Place(heading,24,20,500,34);Place(help,24,60,502,41);Place(box,24,102,500,123);Place(note,24,237,502,40);
+                var heading=new Label {Text="粘贴对方生成的邀请",Font=Ink.Face(14,true),TextAlign=ContentAlignment.MiddleLeft};
+                var help=new Label {Text="邀请以 WT1. 开头，包含网络地址，请只与可信设备交换。",Font=Ink.Face(13),ForeColor=Ink.Muted};
+                var memo=new MemoBox(180000);
+                var box=memo.Editor;
+                box.AccessibleName="网页配对码";
+                var note=new Label {Text="收到连接请求后，仍需你在本机允许。",Font=Ink.Face(13),ForeColor=Ink.Muted,TextAlign=ContentAlignment.MiddleLeft};
+                popup.Body.Controls.AddRange(new Control[]{heading,help,memo,note});
+                Place(heading,23,1,502,26);Place(help,23,32,502,36);Place(memo,23,72,502,119);Place(note,23,195,502,36);
+                popup.Shown+=(o,e)=>box.Focus();
                 Session request=null;
                 bool copied=false;
-                var next=ButtonFor(popup,"生成应答","",()=>{},"primary");
-                var cancel=ButtonFor(popup,"取消","",()=>popup.Close(),"subtle");
-                Place(cancel,237,287,103,43);Place(next,352,287,172,43);
+                var next=ButtonFor(popup.Body,"生成应答","\uE72A",()=>{},"primary");
+                var cancel=ButtonFor(popup.Body,"取消","",popup.Close,"subtle");
+                Place(cancel,238,238,103,40);Place(next,353,238,172,40);
                 next.Click+=(o,e)=>
                 {
                     if(request!=null)
@@ -99,7 +101,7 @@ namespace WaterTubeDesktop
                     if (box.Text=="") {End("没有生成应答，请重新配对",false);return;}
                     heading.Text="将应答发给对方";
                     help.Text="请对方在生成邀请后的 3 分钟内粘贴应答，并点击「使用应答连接」。";
-                    note.Text="请勿公开发布配对码。";next.Text="复制应答并等待";next.Enabled=true;
+                    note.Text="请勿公开发布配对码。";next.Text="复制应答并等待";next.Glyph="\uE8C8";next.Enabled=true;
                 };
                 manualWindow=popup;
                 try {popup.ShowDialog(this);}

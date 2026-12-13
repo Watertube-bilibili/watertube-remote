@@ -71,7 +71,7 @@ namespace WaterTubeDesktop
         readonly BufferedPanel home=new BufferedPanel(),viewer=new BufferedPanel(),bar=new BufferedPanel();
         readonly Surface send=new Surface(),join=new Surface(),live=new Surface {Identity=true};
         readonly ScreenView screen=new ScreenView();
-        readonly ComboBox devices,monitors,limits,rate,quality;
+        readonly LanChoice devices,monitors,limits,rate,quality;
         readonly Entry entry;
         readonly ActionButton sender,receiver,accept,decline,copy,pause,stop;
         readonly Label note,title,instruction,details,meters;
@@ -112,12 +112,10 @@ namespace WaterTubeDesktop
             button.Click+=(o,e)=>action();
             return button;
         }
-        ComboBox Choice(string caption,int x,int y,int w,int index,params string[] labels)
+        LanChoice Choice(string caption,int x,int y,int w,int index,params string[] labels)
         {
             Caption(send,caption,x,y,w,22,12,true);
-            var c=Place(send,new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,
-                AccessibleName=caption,FlatStyle=FlatStyle.Flat,BackColor=Ink.Canvas,ForeColor=Ink.Text,
-                Font=Ink.Face(14)},x,y+27,w,30);
+            var c=Place(send,new LanChoice(caption),x,y+25,w,36);
             c.Items.AddRange(labels);
             if(labels.Length>0) c.SelectedIndex=index;
             return c;
@@ -125,7 +123,7 @@ namespace WaterTubeDesktop
 
         CheckBox Grant(string label,int x,int w)
         {
-            return Place(live,new CheckBox {Text=label,AccessibleName=label,Font=Ink.Face(13,true),
+            return Place(live,new RoundedCheck {Text=label,AccessibleName=label,Font=Ink.Face(13,true),
                 ForeColor=Ink.Text,BackColor=Color.Transparent,Visible=false},x,108,w,34);
         }
 
@@ -154,11 +152,11 @@ namespace WaterTubeDesktop
             Place(home,join,22,89,568,261);
             Place(home,live,22,89,568,261);
             note=Caption(home,"",23,359,565,40,12);
-            devices=Choice("本机网络",22,18,256,0);
-            monitors=Choice("共享屏幕",292,18,254,0);
-            limits=Choice("分辨率上限",22,92,169,1,"720p","1080p","1440p","原始尺寸（最高 4K）");
-            rate=Choice("目标帧率",204,92,161,3,Array.ConvertAll(rates,n=>n+" FPS"));
-            quality=Choice("画质偏好",378,92,168,1,"流畅","均衡","清晰");
+            devices=Choice("本机网络",22,16,256,0);
+            monitors=Choice("共享屏幕",292,16,254,0);
+            limits=Choice("分辨率上限",22,86,169,1,"720p","1080p","1440p","原始尺寸（最高 4K）");
+            rate=Choice("目标帧率",204,86,161,3,Array.ConvertAll(rates,n=>n+" FPS"));
+            quality=Choice("画质偏好",378,86,168,1,"流畅","均衡","清晰");
             if(sample)
             {
                 devices.Items.Add("家庭 WLAN");monitors.Items.Add("主屏    2560 × 1440");
@@ -181,10 +179,12 @@ namespace WaterTubeDesktop
 #else
             bool padAvailable=sample || LanVirtualPad.Available;
 #endif
-            offerPad=Place(send,new CheckBox {Text="支持手柄",Font=Ink.Face(13,true),ForeColor=Ink.Text,
-                Checked=padAvailable,Enabled=padAvailable,BackColor=Color.Transparent},22,158,114,34);
-            Caption(send,padAvailable?"连接时另行授权。连接 1.5 版接收端请取消勾选。":
-                "手柄需 ViGEmBus 驱动。仍可使用声音和键鼠。",139,158,405,34,12);
+            devices.Enabled=devices.Items.Count>0;
+            monitors.Enabled=monitors.Items.Count>0;
+            offerPad=Place(send,new RoundedCheck {Text="支持手柄",SwitchStyle=true,Font=Ink.Face(13,true),ForeColor=Ink.Text,
+                Checked=padAvailable,Enabled=padAvailable,BackColor=Color.Transparent},22,156,114,34);
+            Caption(send,padAvailable?"连接时单独授权。使用 1.5 版接收端时请取消勾选。":
+                "手柄需 ViGEmBus 驱动。仍可使用声音和键鼠。",139,156,405,34,12);
             Caption(send,"串流码 2 分钟内有效，仅可使用一次",21,202,326,36);
             var start=Button(send,"生成串流码",383,202,163,StartSending,"primary","\uE8FA");
             start.Enabled=devices.SelectedIndex>=0 && monitors.SelectedIndex>=0;
@@ -199,7 +199,15 @@ namespace WaterTubeDesktop
             title=Caption(live,"",22,20,444,36,19,true);
             instruction=Caption(live,"",22,62,462,42);
             code=Place(live,new TextBox {BorderStyle=BorderStyle.None,ReadOnly=true,AccessibleName="一次性串流码",
-                Font=Ink.Face(14),BackColor=Ink.Soft,ForeColor=Ink.Text},22,117,515,28);
+                Font=Ink.Face(14),BackColor=Ink.Sheet,ForeColor=Ink.Text},34,124,500,26);
+            EditMenu.Attach(code);
+            code.GotFocus+=(s,e)=>live.Invalidate();
+            code.LostFocus+=(s,e)=>live.Invalidate();
+            code.VisibleChanged+=(s,e)=>live.Invalidate();
+            live.Paint+=(s,e)=>{
+                if(code.Visible) Ink.Round(e.Graphics,new Rectangle(P(22),P(112),P(524),P(44)),9,
+                    Ink.Sheet,code.Focused?Ink.Blue:Ink.Line);
+            };
             details=Caption(live,"",22,108,520,45,13,true);
             copy=Button(live,"复制串流码",22,198,144,Copy,"primary","\uE8C8");
             pause=Button(live,"暂停串流",22,198,112,Pause,"primary","\uE769");
@@ -236,6 +244,7 @@ namespace WaterTubeDesktop
                 if(padReader!=null) padReader.Enable(false);
             };
             SelectRole(true);
+            WindowStyle.Apply(this);
         }
 
         void SelectRole(bool host)

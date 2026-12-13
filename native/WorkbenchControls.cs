@@ -5,51 +5,12 @@ using System.Windows.Forms;
 
 namespace WaterTubeDesktop
 {
-    // Closed runs before WinForms finishes reparenting the dropdown and
-    // dispatching the item click. Keep its handle alive for that entire call.
-    sealed class PopupMenu : ContextMenuStrip
-    {
-        protected override void OnClosed(ToolStripDropDownClosedEventArgs e)
-        {
-            base.OnClosed(e);
-            if (IsHandleCreated && !Disposing && !IsDisposed)
-                BeginInvoke(new MethodInvoker(Dispose));
-        }
-    }
-
     class BufferedPanel : Panel
     {
         public BufferedPanel()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer, true);
-        }
-    }
-
-    static class Ink
-    {
-        public static bool Night;
-        public static float Scale=1;
-        public static int Px(int units) { return (int)Math.Round(units*Scale); }
-        public static Font Face(int size,bool strong=false)
-        { return AppFonts.Create(Math.Max(1,Px(size)),strong?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel); }
-        public static Color Pick(int light,int dark) { return Color.FromArgb((Night?dark:light)|unchecked((int)0xff000000)); }
-        public static Color Canvas {get{return Pick(0xf3f6fb,0x101621);}}
-        public static Color Sheet {get{return Pick(0xffffff,0x1c2536);}}
-        public static Color Text {get{return Pick(0x182744,0xf1f5ff);}}
-        public static Color Muted {get{return Pick(0x596b86,0xb2bfd6);}}
-        public static Color Line {get{return Pick(0xdce4f1,0x34425b);}}
-        public static Color Soft {get{return Pick(0xe6efff,0x263e68);}}
-        public static Color Blue {get{return Pick(0x1359cf,0x87b6ff);}}
-        public static void Round(Graphics g, Rectangle box, int radius, Color color, Color stroke)
-        {
-            if (box.Width < 3 || box.Height < 3) return;
-            g.SmoothingMode=SmoothingMode.AntiAlias;
-            using (var p=GlassGfx.RoundRectPath(box.X,box.Y,box.Width-1,box.Height-1,Px(radius)))
-            {
-                using (var b=new SolidBrush(color)) g.FillPath(b,p);
-                if (stroke!=Color.Empty) using (var pen=new Pen(stroke)) g.DrawPath(pen,p);
-            }
         }
     }
 
@@ -70,13 +31,19 @@ namespace WaterTubeDesktop
             Font=Ink.Face(13);
             MouseEnter+=(s,e)=>{hover=true; Invalidate();};
             MouseLeave+=(s,e)=>{hover=pressed=false; Invalidate();};
-            MouseDown+=(s,e)=>{pressed=true; Invalidate();};
+            MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left) {pressed=true; Invalidate();}};
             MouseUp+=(s,e)=>{pressed=false; Invalidate();};
             GotFocus+=(s,e)=>Invalidate();
             LostFocus+=(s,e)=>Invalidate();
             TextChanged+=(s,e)=>Invalidate();
         }
 
+        protected override void OnClick(EventArgs e)
+        {
+            var mouse=e as MouseEventArgs;
+            if(mouse!=null && mouse.Button!=MouseButtons.Left) return;
+            base.OnClick(e);
+        }
         protected override bool ProcessDialogKey(Keys key)
         {
             if (key==Keys.Enter || key==Keys.Space) { OnClick(EventArgs.Empty); return true; }
@@ -122,6 +89,7 @@ namespace WaterTubeDesktop
             SetStyle(ControlStyles.ResizeRedraw,true);
             input=new TextBox {BorderStyle=BorderStyle.None,Font=Ink.Face(15),MaxLength=limit,
                 UseSystemPasswordChar=password,AccessibleName=title};
+            EditMenu.Attach(input);
             input.GotFocus+=(s,e)=>Invalidate();
             input.LostFocus+=(s,e)=>Invalidate();
             input.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;submit();}};
@@ -156,7 +124,7 @@ namespace WaterTubeDesktop
             Ink.Round(g,ClientRectangle,13,Identity?Ink.Pick(0xe7f0ff,0x172e53):Ink.Sheet,Identity?Ink.Pick(0xd0e1ff,0x2a4974):Ink.Line);
             if (!Identity || Width<80 || Height<80) return;
             var saved=g.Save();
-            using (var path=GlassGfx.RoundRectPath(1,1,Width-2,Height-2,Ink.Px(13)))
+            using (var path=Ink.RoundRectPath(1,1,Width-2,Height-2,Ink.Px(13)))
                 g.SetClip(path,CombineMode.Intersect);
             // Fine wave lines along the lower edge of the local device panel.
             g.TranslateTransform(0,Height);
@@ -172,9 +140,9 @@ namespace WaterTubeDesktop
             g.TranslateTransform(Width-Ink.Px(65),Ink.Px(14));
             g.ScaleTransform(Ink.Scale*.55f,Ink.Scale*.55f);
             g.RotateTransform(-8);
-            using (var outline=GlassGfx.RoundRectPath(3,5,69,46,7))
+            using (var outline=Ink.RoundRectPath(3,5,69,46,7))
             using (var shell=new LinearGradientBrush(new Rectangle(0,0,76,60),Color.FromArgb(165,203,255),Color.FromArgb(60,115,230),45))
-            using (var panel=GlassGfx.RoundRectPath(7,9,61,37,4))
+            using (var panel=Ink.RoundRectPath(7,9,61,37,4))
             using (var fill=new LinearGradientBrush(new Rectangle(6,6,66,41),Color.FromArgb(228,241,255),Color.FromArgb(120,177,255),50))
             using (var stand=new Pen(Color.FromArgb(89,145,242),4))
             {

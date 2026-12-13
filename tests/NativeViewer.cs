@@ -206,16 +206,43 @@ namespace WaterTubeDesktop
         static void VerifyToolbar(RemoteViewerForm viewer)
         {
             float previous=Ink.Scale;
+            bool night=Ink.Night;
             try
             {
                 using(var bar=new FloatingHudForm(viewer))
                 {
-                    foreach(float scale in new[]{1f,1.25f,1.5f,2f})
+                    SimulateOpen(bar);
+                    bar.SetFilePermission(true);
+                    bar.ShowUpload(99);
+                    bar.SetRoute("TCP 中转");
+                    bar.UpdateStats("38ms · 60 FPS · 18.5 Mbps",2);
+                    Require(bar.ChooseQuality("unlimited"),"Missing unrestricted quality");
+                    using(var readOnly=viewer.BuildKeyboardMenu())
+                        Require(!readOnly.Items[0].Enabled && readOnly.Items.Count==3,"View-only keyboard exposed input");
+                    viewer.SetViewOnly(false);
+                    foreach(float scale in new[]{.875f,1f,1.25f,1.5f,1.75f,2f})
                     {
-                        Ink.Scale=scale;
+                        Ink.Scale=scale;Ink.Night=!Ink.Night;
+                        foreach(var panel in new[]{viewer.BuildTextEditor(),viewer.BuildShortcutPanel(),viewer.BuildRelayDialog()})
+                        using(panel)
+                        {
+                            SimulateOpen(panel);
+                            VerifyControlBounds(panel);
+                            Require(panel.Region!=null && panel.Body.BackColor==Ink.Sheet,"Viewer sheet styling missing");
+                        }
+                        using(var keyboard=viewer.BuildKeyboardMenu())
+                        using(var controls=viewer.BuildControlMenu())
+                        using(var quality=bar.BuildQualityMenu())
+                        {
+                            VerifyViewerMenu(keyboard);
+                            VerifyViewerMenu(controls);
+                            VerifyViewerMenu(quality);
+                            Require(((ToolStripMenuItem)quality.Items[1]).Checked,"Quality mark out of sync");
+                        }
                         foreach(int width in new[]{640,800,1280,1920,640})
                         {
                             bar.FitToDisplay(width);
+                            VerifyControlBounds(bar);
                             var screen=new Rectangle(-width,-80,width,600);
                             var origin=FloatingHudForm.Constrain(new Point(9999,9999),bar.Size,screen);
                             Require(screen.Contains(new Rectangle(origin,bar.Size)),"Toolbar offscreen");
@@ -230,7 +257,21 @@ namespace WaterTubeDesktop
                     }
                 }
             }
-            finally {Ink.Scale=previous;}
+            finally {Ink.Scale=previous;Ink.Night=night;}
+        }
+
+        static void VerifyViewerMenu(PopupMenu menu)
+        {
+            SimulateOpen(menu);
+            menu.Arrange();
+            Require(menu.Region!=null && menu.BackColor==Ink.Sheet,"Missing menu shape or theme");
+            foreach(ToolStripItem item in menu.Items)
+            {
+                var row=item as ToolStripMenuItem;
+                if(row==null) continue;
+                Require(item.Width<=menu.Width && item.Height>=Ink.Px(30),"Clipped viewer menu row");
+                if(row.HasDropDownItems) VerifyViewerMenu((PopupMenu)row.DropDown);
+            }
         }
     }
 }

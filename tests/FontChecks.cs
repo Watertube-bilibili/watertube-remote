@@ -37,6 +37,23 @@ internal static class FontChecks
         using (var regular = new Font(faces.Family, 12f))
             Check(regular.Name == AppFonts.Preferred && !regular.Bold, "Private family mismatch");
 
+        using(var confirm=new SetupNotice("卸载水管远控？",new string('长',480),NoticeKind.ConfirmRemoval))
+        {
+            var cancel=confirm.ActiveControl as System.Windows.Forms.Button;
+            Check(cancel!=null && confirm.AcceptButton==cancel && confirm.CancelButton==cancel &&
+                cancel.DialogResult==System.Windows.Forms.DialogResult.Cancel, "Removal must default to Cancel");
+            int approvals=0;
+            foreach(System.Windows.Forms.Control c in confirm.Controls)
+            {
+                var button=c as System.Windows.Forms.Button;
+                if(button!=null && button.DialogResult==System.Windows.Forms.DialogResult.Yes) ++approvals;
+                Check(confirm.ClientRectangle.Contains(c.Bounds), "Setup control clipped");
+            }
+            Check(approvals==1 && confirm.Region!=null, "Expected one explicit removal button on a rounded sheet");
+        }
+        using(var failure=new SetupNotice("卸载未完成","设备忙",NoticeKind.RemoveError))
+            Check(failure.ActiveControl.Text=="关闭","Removal error needs a close button");
+
         string warning;
         string root = Program.PerformInstall(Path.Combine(temp, "extracted"), false, false, true, out warning);
         Check(warning == null && !File.Exists(Path.Combine(root, "Uninstall.exe")), "Unexpected extract-only output");
@@ -70,6 +87,7 @@ internal static class FontChecks
         Console.WriteLine("Private fonts, extraction and isolated font registration passed. Existing family = " + installed);
     }
 
+    [STAThread]
     public static int Main()
     {
         string temp = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "font-check-" + Guid.NewGuid().ToString("N"));
