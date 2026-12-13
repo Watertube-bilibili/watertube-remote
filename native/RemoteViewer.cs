@@ -103,10 +103,13 @@ namespace WaterTubeDesktop
                         {
                             pgb.CenterColor = Color.FromArgb(dark ? 38 : 95, 255, 255, 255);
                             pgb.SurroundColors = new[] { Color.FromArgb(0, 255, 255, 255) };
-                            Region oldClip = g.Clip;
-                            g.SetClip(path, CombineMode.Intersect);
-                            g.FillPath(pgb, sp);
-                            g.Clip = oldClip;
+                            var state = g.Save();
+                            try
+                            {
+                                g.SetClip(path, CombineMode.Intersect);
+                                g.FillPath(pgb, sp);
+                            }
+                            finally { g.Restore(state); }
                         }
                     }
                 }
@@ -181,13 +184,13 @@ namespace WaterTubeDesktop
                 {
                     g.DrawPath(pen, p);
                 }
-                var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
                 using (var tb = new SolidBrush(fg)) g.DrawString(Text, Font, tb, rc, sf);
             }
         }
     }
 
-    // Floating Liquid Glass Pill NavBar with Spring-Sliding Active Capsule & Droplet Sheen
+    // Owned toolbar. Showing it should leave keyboard focus on the viewer.
     class FloatingHudForm : Form
     {
         private readonly RemoteViewerForm _viewer;
@@ -222,7 +225,7 @@ namespace WaterTubeDesktop
         private bool _dragging = false;
         private Point _dragStart;
         private Point _origLoc;
-        private int _mx = -1;
+        protected override bool ShowWithoutActivation { get { return true; } }
 
         public FloatingHudForm(RemoteViewerForm viewer)
         {
@@ -253,6 +256,7 @@ namespace WaterTubeDesktop
             _route.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) { _dragging = true; _dragStart = Cursor.Position; _origLoc = Location; } };
             _route.MouseMove += (s, e) => { if (_dragging) Location = new Point(_origLoc.X + (Cursor.Position.X - _dragStart.X), _origLoc.Y + (Cursor.Position.Y - _dragStart.Y)); };
             _route.MouseUp += (s, e) => { _dragging = false; };
+            _route.MouseCaptureChanged += (s, e) => { if (!_route.Capture) _dragging = false; };
             _tip.SetToolTip(_route, "按住拖动液态玻璃悬浮球");
 
             _relayBadgeLbl = new Label
@@ -282,7 +286,7 @@ namespace WaterTubeDesktop
             _qualityBtn = new GlassButton { Text = "画质 原画", Location = new Point(x, 8), Size = new Size(88, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
             _qualityBtn.Click += (s, e) =>
             {
-                var menu=new ContextMenuStrip();
+                var menu=new PopupMenu();
                 for(int i=0;i<_qualities.Length;i++)
                 {
                     int index=i;
@@ -290,7 +294,6 @@ namespace WaterTubeDesktop
                     choice.Click+=(o,args)=>SetQuality(index,true);
                     menu.Items.Add(choice);
                 }
-                menu.Closed+=(o,args)=>menu.Dispose();
                 menu.Show(_qualityBtn,0,_qualityBtn.Height);
             };
             _tip.SetToolTip(_qualityBtn, "让画质自己飞，不限制");
@@ -321,7 +324,6 @@ namespace WaterTubeDesktop
             var discBtn = new GlassButton { Text = "断开", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Danger, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
             discBtn.Click += (s, e) => _viewer.Close();
 
-            MouseMove += (s, e) => { _mx = e.X; Invalidate(); };
             Controls.AddRange(new Control[] { _route, _relayBadgeLbl, _telemetryLbl, _qualityBtn, keyboard, relayBtn, ctrlBtn, filesBtn, fsBtn, discBtn });
             IntPtr regionHandle=Win32Native.CreateRoundRectRgn(0,0,Width,Height,46,46);
             if (regionHandle!=IntPtr.Zero)
@@ -333,7 +335,8 @@ namespace WaterTubeDesktop
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            GlassGfx.PaintGlassSurface(e.Graphics, new RectangleF(0f, 0f, Width - 1f, Height - 1f), 23f, false, _mx, _mx >= 0, 1);
+            // Transparent children paint this background too. Keep it stable on hover.
+            GlassGfx.PaintGlassSurface(e.Graphics, new RectangleF(0f, 0f, Width - 1f, Height - 1f), 23f, false, 0, false, 1);
         }
 
         public void UpdateStats(string statsText, int hopCount)
@@ -366,6 +369,8 @@ namespace WaterTubeDesktop
         private bool _viewOnly = false;
         private bool _forceViewOnly;
         private bool _fullscreen = false;
+        private bool _changingFullscreen;
+        private Keys _fullscreenShortcut;
         private FormWindowState _prevState = FormWindowState.Normal;
         private Rectangle _prevBounds;
         private int _monitorIdx = 0;
@@ -404,22 +409,27 @@ namespace WaterTubeDesktop
                 int fps = _framesThisSec;
                 _framesThisSec = 0;
                 string modeTag = (_main.LastRttMs >= 0 ? (_main.LastRttMs + "ms") : "--ms");
-                _hud.UpdateStats(_isDemo ? "离线预览" : string.Format("{0} · {1} FPS · {2:F1} Mbps", modeTag, fps, mbps), _relayChain.Count);
+                // Keep the line count stable as the number of digits changes.
+                _hud.UpdateStats(_isDemo ? "离线预览" : string.Format("{0} · {1} FPS\r\n{2:F1} Mbps", modeTag, fps, mbps), _relayChain.Count);
             };
             _statsTimer.Start();
 
             if (_isDemo)
             {
                 _demoTimer = new System.Windows.Forms.Timer { Interval = 60 };
-                _demoTimer.Tick += (s, e) => { _demoTick++; RenderDemoFrame(); };
+                _demoTimer.Tick += (s, e) =>
+                {
+                    if (!Visible || WindowState==FormWindowState.Minimized) return;
+                    _demoTick++; RenderDemoFrame();
+                };
                 _demoTimer.Start();
                 RenderDemoFrame();
             }
 
             Shown += (s, e) =>
             {
-                _hud.Show(this);
                 PositionHud();
+                _hud.Show(this);
             };
             LocationChanged += (s, e) => PositionHud();
             Resize += (s, e) => { PositionHud(); Invalidate(); };
@@ -432,7 +442,7 @@ namespace WaterTubeDesktop
                 if (!_isDemo) _main.NotifyViewerClosed(_sessionId);
             };
 
-            Deactivate += (s, e) => { _panning=false; if (!_isDemo) _main.SendSessionInput(_sessionId, new Dictionary<string, object>{{"type","releaseAll"}}); };
+            Deactivate += (s, e) => { _fullscreenShortcut=Keys.None; _panning=false; if (!_isDemo) _main.SendSessionInput(_sessionId, new Dictionary<string, object>{{"type","releaseAll"}}); };
             MouseMove += (s, e) =>
             {
                 if(_panning)
@@ -480,9 +490,14 @@ namespace WaterTubeDesktop
             KeyDown += (s, e) =>
             {
                 if(e.Control && e.Shift && e.KeyCode==Keys.K) {_main.OpenConsole();e.SuppressKeyPress=true;return;}
-                if (e.KeyCode == Keys.F11 || (e.Control && e.Shift && e.KeyCode == Keys.F))
+                if (e.KeyCode == Keys.F11 || (e.Control && e.Shift && e.KeyCode == Keys.F) ||
+                    (_fullscreenShortcut != Keys.None && e.KeyCode == _fullscreenShortcut))
                 {
-                    ToggleFullscreen();
+                    if (_fullscreenShortcut == Keys.None)
+                    {
+                        _fullscreenShortcut = e.KeyCode;
+                        ToggleFullscreen();
+                    }
                     e.Handled = true;
                     return;
                 }
@@ -495,6 +510,12 @@ namespace WaterTubeDesktop
             };
             KeyUp += (s, e) =>
             {
+                if (e.KeyCode == _fullscreenShortcut || e.KeyCode == Keys.F11)
+                {
+                    if (e.KeyCode == _fullscreenShortcut) _fullscreenShortcut = Keys.None;
+                    e.Handled = true;
+                    return;
+                }
                 if (!_viewOnly && !_isDemo)
                 {
                     _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "key" }, { "vk", (int)e.KeyCode }, { "action", "up" } });
@@ -511,29 +532,38 @@ namespace WaterTubeDesktop
 
         public void ToggleFullscreen()
         {
-            if (!_fullscreen)
+            if (_changingFullscreen) return;
+            // A frame-style change can fire both Move and Resize several times.
+            // Move the owned toolbar once, after the final bounds are known.
+            _changingFullscreen = true;
+            try
             {
-                _prevState = WindowState;
-                _prevBounds = Bounds;
-                FormBorderStyle = FormBorderStyle.None;
-                WindowState = FormWindowState.Normal;
-                Bounds = Screen.FromControl(this).Bounds;
-                _fullscreen = true;
+                if (!_fullscreen)
+                {
+                    _prevState = WindowState;
+                    _prevBounds = _prevState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                    Rectangle display = Screen.FromControl(this).Bounds;
+                    FormBorderStyle = FormBorderStyle.None;
+                    WindowState = FormWindowState.Normal;
+                    Bounds = display;
+                    _fullscreen = true;
+                }
+                else
+                {
+                    FormBorderStyle = FormBorderStyle.Sizable;
+                    Bounds = _prevBounds;
+                    WindowState = _prevState;
+                    _fullscreen = false;
+                }
             }
-            else
-            {
-                FormBorderStyle = FormBorderStyle.Sizable;
-                Bounds = _prevBounds;
-                WindowState = _prevState;
-                _fullscreen = false;
-            }
+            finally { _changingFullscreen = false; }
             PositionHud();
             Invalidate();
         }
 
         private void PositionHud()
         {
-            if (_hud != null && !_hud.IsDisposed)
+            if (!_changingFullscreen && WindowState != FormWindowState.Minimized && _hud != null && !_hud.IsDisposed)
             {
                 int topY = _fullscreen ? (Location.Y + 14) : (Location.Y + 38);
                 _hud.Location = new Point(Location.X + Math.Max(10, (Width - _hud.Width) / 2), topY);
@@ -646,7 +676,8 @@ namespace WaterTubeDesktop
             {
                 if (_currentFrame == null)
                 {
-                    e.Graphics.DrawString("正在等待被控端桌面首帧画面…", new Font("Microsoft YaHei UI", 12f), Brushes.LightSteelBlue, 40, 100);
+                    using (var font = new Font("Microsoft YaHei UI", 12f))
+                        e.Graphics.DrawString("正在等待被控端桌面首帧画面…", font, Brushes.LightSteelBlue, 40, 100);
                     return;
                 }
                 e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
@@ -662,11 +693,10 @@ namespace WaterTubeDesktop
 
         public void OpenControlMenu(Control anchor)
         {
-            var menu = new ContextMenuStrip();
+            var menu = new PopupMenu();
             var viewItem = new ToolStripMenuItem(_forceViewOnly?"对方仅允许查看":"仅查看模式") { Checked = _viewOnly, Enabled=!_forceViewOnly };
             viewItem.Click += (s,e) => ToggleViewOnly();
             menu.Items.AddRange(new ToolStripItem[] { viewItem, new ToolStripSeparator() });
-            menu.Closed+=(s,e)=>menu.Dispose();
 
             var rates=new ToolStripMenuItem("帧率目标  ·  "+_targetFps+" FPS");
             foreach(int rate in new[]{15,20,30,45,60,90,120,144})

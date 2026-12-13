@@ -1,4 +1,6 @@
-# 水管远控 · WaterTube Remote 1.3.0
+# 水管远控 · WaterTube Remote 1.3.1
+
+**Windows 1.3.1 修复版**　修复密码、画质、调控和键盘菜单关闭时可能崩溃的问题，减少设备列表闪烁、拖动窗口时的布局跳变和全屏切换时的工具栏抖动。Mac、Android、网页和服务端沿用 1.3.0。升级便携版前先退出程序，解压到原目录即可保留 `data` 里的设备码和设置。
 
 从 Windows、Mac、Android 或浏览器连接一台有人确认的 Windows 电脑。Windows 主界面用 WinForms 实现，双击即可启动。默认关闭共享、远端键鼠、文件接收和接力。
 
@@ -8,7 +10,7 @@
 
 | 平台 | 发行文件 | 可以做什么 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
+| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.1/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.1/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
 | macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
 | Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-Android.apk) | 控制 Windows，建议使用新版 Android System WebView |
 | Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |

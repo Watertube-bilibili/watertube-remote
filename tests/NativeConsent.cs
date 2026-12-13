@@ -263,6 +263,7 @@ namespace WaterTubeDesktop
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
+                RegressionUi();
                 using (var owner = new WaterTubeMainForm(AppDomain.CurrentDomain.BaseDirectory, true))
                 using (var caller = new WaterTubeMainForm(AppDomain.CurrentDomain.BaseDirectory, true))
                 {

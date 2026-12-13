@@ -54,7 +54,7 @@ namespace WaterTubeDesktop
 
         public void KeyboardMenu(Control anchor)
         {
-            var menu=new ContextMenuStrip {Font=Ink.Face(14)};
+            var menu=new PopupMenu {Font=_main.Font};
             menu.Items.Add(new ToolStripMenuItem(_viewOnly?"仅查看，键盘不可用":"实体键盘已启用") {Enabled=false});
             if (!_viewOnly)
             {
@@ -71,7 +71,6 @@ namespace WaterTubeDesktop
             }
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("水管命令行     Ctrl+Shift+K",null,(s,e)=>_main.OpenConsole());
-            menu.Closed+=(s,e)=>menu.Dispose();
             menu.Show(anchor,0,anchor.Height);
         }
 

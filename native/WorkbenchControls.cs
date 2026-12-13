@@ -5,6 +5,27 @@ using System.Windows.Forms;
 
 namespace WaterTubeDesktop
 {
+    // Closed runs before WinForms finishes reparenting the dropdown and
+    // dispatching the item click. Keep its handle alive for that entire call.
+    sealed class PopupMenu : ContextMenuStrip
+    {
+        protected override void OnClosed(ToolStripDropDownClosedEventArgs e)
+        {
+            base.OnClosed(e);
+            if (IsHandleCreated && !Disposing && !IsDisposed)
+                BeginInvoke(new MethodInvoker(Dispose));
+        }
+    }
+
+    class BufferedPanel : Panel
+    {
+        public BufferedPanel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer, true);
+        }
+    }
+
     static class Ink
     {
         public static bool Night;
@@ -40,7 +61,7 @@ namespace WaterTubeDesktop
         bool hover,pressed;
         public ActionButton()
         {
-            SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.SupportsTransparentBackColor|
+            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.SupportsTransparentBackColor|
                 ControlStyles.ResizeRedraw|ControlStyles.Selectable,true);
             AccessibleRole=AccessibleRole.PushButton;
             BackColor=Color.Transparent;
@@ -88,14 +109,14 @@ namespace WaterTubeDesktop
         }
     }
 
-    class Entry : Panel
+    class Entry : BufferedPanel
     {
         readonly TextBox input;
         public string Value {get{return input.Text;} set{input.Text=value;}}
         public void FocusField() { input.Focus(); input.SelectAll(); }
         public Entry(string title,int limit,bool password,Action submit)
         {
-            SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);
+            SetStyle(ControlStyles.ResizeRedraw,true);
             input=new TextBox {BorderStyle=BorderStyle.None,Font=Ink.Face(17,false,"Segoe UI"),MaxLength=limit,
                 UseSystemPasswordChar=password,AccessibleName=title};
             input.GotFocus+=(s,e)=>Invalidate();
@@ -117,12 +138,12 @@ namespace WaterTubeDesktop
         { Ink.Round(e.Graphics,ClientRectangle,10,input.BackColor,input.Focused?Ink.Blue:Ink.Line); }
     }
 
-    class Surface : Panel
+    class Surface : BufferedPanel
     {
         public bool Identity;
         public Surface()
         {
-            SetStyle(ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|ControlStyles.SupportsTransparentBackColor,true);
+            SetStyle(ControlStyles.ResizeRedraw|ControlStyles.SupportsTransparentBackColor,true);
             BackColor=Color.Transparent;
         }
         protected override void OnPaintBackground(PaintEventArgs e)

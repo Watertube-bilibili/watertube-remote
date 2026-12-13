@@ -11,7 +11,7 @@ namespace WaterTubeDesktop
 {
     partial class WaterTubeMainForm : Form
     {
-        const string AppVersion="1.3.0";
+        static readonly string AppVersion=typeof(WaterTubeMainForm).Assembly.GetName().Version.ToString(3);
         readonly string baseDir;
         readonly DesktopConfig cfg;
         readonly bool preview,diagnostics;
@@ -30,7 +30,10 @@ namespace WaterTubeDesktop
         CheckBox control,files,handoff,preferRelay;
         ListBox list,saved;
         string pin;
-        bool closing,fullscreen;
+        bool closing,fullscreen,changingFull,fullKeyDown;
+        Size layoutSize;
+        int layoutTab=-1;
+        bool layoutHosting;
         int tab;
         Rectangle restore;
         FormWindowState previous;
@@ -66,22 +69,28 @@ namespace WaterTubeDesktop
             ChangePage(0);
             ApplyTheme();
             RefreshState();
-            RefreshDevices();
             Resize+=(s,e)=>Reflow();
             KeyDown+=(s,e)=>
             {
-                if (e.KeyCode==Keys.F11 || (fullscreen && e.KeyCode==Keys.Escape)) { ToggleFull(); e.Handled=true; }
+                if (e.KeyCode==Keys.F11)
+                {
+                    if(!fullKeyDown) {fullKeyDown=true;ToggleFull();}
+                    e.Handled=true;
+                }
+                if (fullscreen && e.KeyCode==Keys.Escape) { ToggleFull(); e.Handled=true; }
                 if (e.Control && e.KeyCode==Keys.K) {OpenConsole();e.SuppressKeyPress=true;}
                 if (e.Control && e.KeyCode==Keys.L) {ChangePage(0); target.FocusField(); e.Handled=true;}
             };
+            KeyUp+=(s,e)=>{if(e.KeyCode==Keys.F11)fullKeyDown=false;};
+            Deactivate+=(s,e)=>fullKeyDown=false;
             if (preview) return;
             var menu=new ContextMenuStrip();
             menu.Items.Add("打开水管远控",null,(s,e)=>RestoreFromTray());
             menu.Items.Add("断开会话",null,(s,e)=>End("已断开连接",true));
             menu.Items.Add("退出",null,(s,e)=>Close());
-            tray=new NotifyIcon {Icon=Icon,Text="水管远控",ContextMenuStrip=menu,Visible=true};
+            tray=new NotifyIcon {Icon=Icon,Text="水管远控",ContextMenuStrip=menu};
             tray.DoubleClick+=(s,e)=>RestoreFromTray();
-            Shown+=(s,e)=>{StartNetwork(); if(cfg.AutoCheckUpdate) CheckUpdate();};
+            Shown+=(s,e)=>{tray.Visible=true;StartNetwork(); if(cfg.AutoCheckUpdate) CheckUpdate();};
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -103,13 +112,23 @@ namespace WaterTubeDesktop
 
         void ToggleFull()
         {
-            if (!fullscreen)
+            if (changingFull) return;
+            changingFull=true;
+            try
             {
-                previous=WindowState;restore=Bounds;WindowState=FormWindowState.Normal;
-                FormBorderStyle=FormBorderStyle.None;Bounds=Screen.FromControl(this).Bounds;
+                if (!fullscreen)
+                {
+                    previous=WindowState;
+                    restore=previous==FormWindowState.Normal?Bounds:RestoreBounds;
+                    var display=Screen.FromControl(this).Bounds;
+                    WindowState=FormWindowState.Normal;
+                    FormBorderStyle=FormBorderStyle.None;
+                    Bounds=display;
+                }
+                else { FormBorderStyle=FormBorderStyle.Sizable;Bounds=restore;WindowState=previous; }
+                fullscreen=!fullscreen;
             }
-            else { FormBorderStyle=FormBorderStyle.Sizable;Bounds=restore;WindowState=previous; }
-            fullscreen=!fullscreen;
+            finally { changingFull=false;Reflow(); }
         }
 
         public void RestoreFromTray()
@@ -161,7 +180,7 @@ namespace WaterTubeDesktop
             palette.Add(()=>{rows.ForeColor=Ink.Text;rows.BackColor=Ink.Sheet;});
             rows.DrawItem+=(s,e)=>
             {
-                if(e.Index<0) return;
+                if(e.Index<0 || e.Index>=rows.Items.Count) return;
                 bool selected=(e.State&DrawItemState.Selected)!=0;
                 using(var brush=new SolidBrush(selected?Ink.Soft:Ink.Sheet)) e.Graphics.FillRectangle(brush,e.Bounds);
                 var rc=e.Bounds;rc.Inflate(-P(10),0);
@@ -179,7 +198,7 @@ namespace WaterTubeDesktop
         void Notice(string text) {feedback.Text=text;}
         void Build()
         {
-            rail=new Panel(); Controls.Add(rail);
+            rail=new BufferedPanel(); Controls.Add(rail);
             var logo=new PictureBox {SizeMode=PictureBoxSizeMode.Zoom};
             // Read a PNG frame directly. Some .NET Framework Icon.ToBitmap versions
             // interpret compressed ICO frames as raw Windows bitmap pixels.
@@ -201,13 +220,13 @@ namespace WaterTubeDesktop
                 int index=i;
                 nav[i]=ButtonFor(rail,pages[i],glyphs[i],()=>ChangePage(index),"nav");
                 Place(nav[i],14,111+i*55,160,44);
-                page[i]=new Panel {Visible=false};
+                page[i]=new BufferedPanel {Visible=false};
                 Controls.Add(page[i]);
             }
             Place(ButtonFor(rail,"命令行","\uE756",OpenConsole,"nav","打开水管命令行  Ctrl + K"),14,331,160,44);
             theme=ButtonFor(rail,"深色模式","\uE708",()=>{cfg.Theme=Ink.Night?"pearl":"twilight";Save();ApplyTheme();},"nav");
             version=Caption(rail,"v"+AppVersion+"   ·   Windows x64",12,false,true,"Segoe UI");
-            header=new Panel();Controls.Add(header);
+            header=new BufferedPanel();Controls.Add(header);
             title=Caption(header,"",25,true);
             manual=ButtonFor(header,"网页配对","\uE774",OpenManual,"subtle","用网页、手机或 Mac 生成的邀请配对");
             status=ButtonFor(header,"仅局域网","\uE839",()=>{if(active!=null&&active.Approved)End("已断开",true);else ChangePage(2);},"","查看连接状态");
@@ -311,7 +330,12 @@ namespace WaterTubeDesktop
         {
             if (Busy)return;
             if (anchor==pinMode && OptionalPin) {SetPinMode(0);return;}
-            var menu=new ContextMenuStrip {Font=Ink.Face(14)};
+            BuildPasswordMenu().Show(anchor,0,anchor.Height);
+        }
+
+        PopupMenu BuildPasswordMenu()
+        {
+            var menu=new PopupMenu {Font=Font};
             string[] labels={"开启临时密码","仅下次免密码","始终免密码"};
             for (int i=0;i<labels.Length;i++)
             {
@@ -320,8 +344,7 @@ namespace WaterTubeDesktop
                 option.Click+=(s,e)=>SetPinMode(mode);
                 menu.Items.Add(option);
             }
-            menu.Closed+=(s,e)=>menu.Dispose();
-            menu.Show(anchor,0,anchor.Height);
+            return menu;
         }
 
         void OpenRelay()
@@ -398,10 +421,23 @@ namespace WaterTubeDesktop
         void ChangePage(int index)
         {
             if (active!=null && active.Asked && !active.Approved && index!=0) return;
-            tab=index;
-            for(int i=0;i<4;i++){page[i].Visible=i==index;nav[i].Selected=i==index;nav[i].Invalidate();}
-            if(index<2) devices.Parent=page[index];
-            title.Text=pages[index];feedback.Text="";Reflow();
+            if(tab==index && nav[index].Selected) return;
+            SuspendLayout();
+            try
+            {
+                int old=tab;
+                tab=index;
+                if(index<2 && devices.Parent!=page[index]) devices.Parent=page[index];
+                title.Text=pages[index];feedback.Text="";
+                more.Visible=index==0 && !(active!=null && active.Asked && !active.Approved);
+                Reflow();
+                nav[old].Selected=false;
+                nav[index].Selected=true;
+                nav[old].Invalidate();nav[index].Invalidate();
+                page[index].Visible=true;
+                if(old!=index) page[old].Visible=false;
+            }
+            finally { ResumeLayout(false); }
         }
 
         void ApplyTheme()
@@ -416,18 +452,42 @@ namespace WaterTubeDesktop
 
         void RefreshDevices()
         {
-            var selected=list.SelectedItem as Device;
-            list.BeginUpdate();
-            list.Items.Clear();
-            foreach(var peer in nearby.Values) list.Items.Add(peer);
-            foreach(var peer in online.Values) if(!nearby.ContainsKey(peer.Id)) list.Items.Add(peer);
-            if(selected!=null) for(int i=0;i<list.Items.Count;i++)
-                if(((Device)list.Items[i]).Id==selected.Id) list.SelectedIndex=i;
-            list.EndUpdate();
-            peerTitle.Text="在线设备   "+list.Items.Count;
-            empty.Visible=list.Items.Count==0;
-            list.Visible=list.Items.Count!=0;
-            if(active!=null && active.Asked && !active.Approved) {list.Visible=empty.Visible=false;}
+            var rows=new List<Device>(nearby.Values);
+            foreach(var peer in online.Values) if(!nearby.ContainsKey(peer.Id)) rows.Add(peer);
+
+            // Discovery updates Seen every few seconds. Leave the native list alone
+            // when the displayed rows haven't changed, including while scrolling.
+            bool changed=list.Items.Count!=rows.Count;
+            for(int i=0; !changed && i<rows.Count; i++)
+            {
+                var old=(Device)list.Items[i];
+                var peer=rows[i];
+                changed=old.Id!=peer.Id || old.Name!=peer.Name || old.PinOptional!=peer.PinOptional ||
+                    !Equals(old.Address,peer.Address);
+            }
+            if(changed)
+            {
+                var selected=list.SelectedItem as Device;
+                int top=list.TopIndex;
+                var first=top>=0 && top<list.Items.Count?(Device)list.Items[top]:null;
+                list.BeginUpdate();
+                try
+                {
+                    list.Items.Clear();
+                    list.Items.AddRange(rows.ToArray());
+                    if(selected!=null) list.SelectedIndex=rows.FindIndex(d=>d.Id==selected.Id);
+                    if(first!=null && rows.Count>0)
+                    {
+                        int at=rows.FindIndex(d=>d.Id==first.Id);
+                        list.TopIndex=at<0?Math.Min(top,rows.Count-1):at;
+                    }
+                }
+                finally { list.EndUpdate(); }
+            }
+            peerTitle.Text="在线设备   "+rows.Count;
+            bool approving=active!=null && active.Asked && !active.Approved;
+            empty.Visible=!approving && rows.Count==0;
+            list.Visible=!approving && rows.Count!=0;
         }
 
         void ShowApproval(string name,bool handover)
@@ -462,7 +522,6 @@ namespace WaterTubeDesktop
             status.Text=active!=null&&active.Approved?active.Route+"  ·  断开":networkState;
             status.Glyph=active!=null&&active.Approved?"\uE711":"\uE839";
             status.Mode=active!=null&&active.Approved?"danger":"";
-            status.Invalidate();
             connect.Text=Busy?(active!=null&&active.Approved?"断开连接":"取消连接"):"连接设备";
             connect.Enabled=!incoming;
             target.Enabled=secret.Enabled=relay.Enabled=!Busy;
@@ -474,10 +533,14 @@ namespace WaterTubeDesktop
 
         void Reflow()
         {
-            if (version==null || ClientSize.Width<50 || WindowState==FormWindowState.Minimized)return;
-            int w=(int)(ClientSize.Width/Ink.Scale),h=(int)(ClientSize.Height/Ink.Scale);
-            int pad=w<1040?22:36;
-            int full=Math.Min(1080,w-188-2*pad);
+            if (changingFull || version==null || ClientSize.Width<50 || WindowState==FormWindowState.Minimized)return;
+            bool hosting=active!=null && active.Host && active.Approved;
+            if(layoutSize==ClientSize && layoutTab==tab && layoutHosting==hosting) return;
+            layoutSize=ClientSize;layoutTab=tab;layoutHosting=hosting;
+            int w=(int)Math.Round(ClientSize.Width/Ink.Scale),h=(int)Math.Round(ClientSize.Height/Ink.Scale);
+            // Spread the transition from compact to regular margins across 84px.
+            int margins=44+Math.Min(28,Math.Max(0,w-984)/3);
+            int full=Math.Min(1080,w-188-margins);
             int left=188+(w-188-full)/2;
             int top=Math.Min(154,Math.Max(0,(h-760)/3));
             int room=Math.Min(780,h-top-130);
@@ -493,7 +556,6 @@ namespace WaterTubeDesktop
             Place(localName,29,53,col-138,27);
             Place(deviceId,25,123,col-79,48);Place(copy,col-64,127,40,40);
             Place(pass,27,217,col-181,41);Place(rotate,col-166,216,40,40);Place(pinMode,col-126,216,104,40);
-            bool hosting=active!=null && active.Host && active.Approved;
             Place(share,28,boxHeight-103,col-56-(hosting?114:0),46);
             Place(pause,col-132,boxHeight-103,104,46);
             Place(localStatus,28,boxHeight-51,col-50,35);
@@ -504,7 +566,7 @@ namespace WaterTubeDesktop
             int dy=tab==1?0:boxHeight+18,dh=tab==1?room-278:room-dy;
             Place(devices,0,dy,full,dh);
             Place(peerTitle,25,14,155,31); Place(refresh,145,12,34,34);
-            Place(more,full-132,12,112,34);more.Visible=tab==0&&!(active!=null&&active.Asked&&!active.Approved);
+            Place(more,full-132,12,112,34);
             Place(list,21,54,full-42,Math.Max(34,dh-68));Place(empty,25,43,full-50,dh-52);
             Place(approval,25,0,full-315,dh);Place(accept,full-265,(dh-44)/2,140,44);Place(deny,full-110,(dh-44)/2,85,44);
             Place(wake,0,room-260,full,260); Place(saved,28,171,full-56,72);

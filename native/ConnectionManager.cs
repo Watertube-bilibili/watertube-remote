@@ -177,7 +177,6 @@ namespace WaterTubeDesktop
             if (active != null && !active.Manual && active.Lan == null) End("信令断开，会话已结束",false);
             if (pendingId != "" && !nearby.ContainsKey(pendingId)) Reject("信令已断开");
             online.Clear();
-            RefreshDevices();
             nextAttempt = DateTime.UtcNow.AddSeconds(15);
             networkState = state;
             RefreshState();

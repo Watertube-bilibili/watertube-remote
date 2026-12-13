@@ -1,6 +1,6 @@
 {
   "name": "watertube-remote",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "WaterTube Remote for Windows x64 with native WebRTC peer connections and a self-hosted signaling server",
   "private": true,
   "scripts": {
