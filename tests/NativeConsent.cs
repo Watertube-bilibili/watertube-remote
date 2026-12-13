@@ -15,8 +15,10 @@ namespace WaterTubeDesktop
     {
         protected override void SetVisibleCore(bool visible)
         {
-            if (visible) throw new InvalidOperationException("Consent test must stay offscreen");
-            base.SetVisibleCore(false);
+            // A tray restore fixture can only be shown as a child of its hidden host.
+            if (visible && (TopLevel || !preview || trayFixtureHost==null || Parent!=trayFixtureHost))
+                throw new InvalidOperationException("Consent test must stay offscreen");
+            base.SetVisibleCore(visible);
         }
 
         static void Require(bool expected, string error)
@@ -97,6 +99,7 @@ namespace WaterTubeDesktop
             Require(!owner.skipNext && !owner.OptionalPin && owner.pin.Length == 6,
                     "Approval did not consume the one-time PIN option");
 
+            owner.CheckBackgroundSharing();
             var steps = new[] {
                 new { Quality = "native", Fps = 60, Width = 1600, Height = 900 },
                 new { Quality = "540p", Fps = 20, Width = 960, Height = 540 },
@@ -125,14 +128,15 @@ namespace WaterTubeDesktop
             Require(caller.LocalCommand("screen 99").Contains("范围"),"Invalid screen was accepted");
             Require(caller.LocalCommand("unknown").Contains("找不到"),"Unknown command accepted");
             Require(caller.LocalCommand("devices")!=null && caller.LocalCommand("help").Contains("status"),"Local command list failed");
-            owner.ToggleSharingPause();
+            owner.trayPause.PerformClick();
+            Require(owner.tray.Text.Contains("已暂停"),"Tray did not reflect pause");
             Require(request.Paused && owner.pass.Text=="已暂停","Privacy pause failed");
             Interlocked.Exchange(ref permit,1);
             PumpUntil(()=>viewer.TestFrameWidth==960 && viewer.TestFrameCount>3,"No paused frame");
             int previous=owner.host.TargetFps;
             owner.Receive(request,new Packet {{"type","native-input"},{"payload",new Packet{{"type","stream-config"},{"fps",55}}}});
             Require(owner.host.TargetFps==previous,"Input applied while paused");
-            owner.ToggleSharingPause();
+            owner.trayPause.PerformClick();
             Require(!request.Paused,"Resume failed");
             caller.LocalCommand("quality native");
             PumpUntil(()=>owner.host.QualityPreset=="native","Session did not resume");
@@ -145,6 +149,8 @@ namespace WaterTubeDesktop
             Require(viewer.IsDisposed && request.Closed && client.Closed && !request.Peer.IsOpen &&
                     !client.Peer.IsOpen && !owner.OptionalPin, "Viewer or one-time access survived disconnect");
             owner.host.TestFrame = null;
+            owner.DisposeTray();
+            Console.WriteLine("[native-tray] WebRTC streaming and privacy pause/resume survived close to tray");
 
             Link(owner, caller, "", false);
             var replay = owner.active;

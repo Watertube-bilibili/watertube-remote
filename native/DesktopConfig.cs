@@ -34,6 +34,8 @@ namespace WaterTubeDesktop
         public bool AllowRelay = false;
         public bool PreferRelay;
         public bool AutoCheckUpdate = false;
+        public bool MinimizeToTray = true;
+        public bool CloseToTray = true;
         public List<Dictionary<string, object>> WolDevices = new List<Dictionary<string, object>>();
         public List<Dictionary<string, object>> RecentPeers = new List<Dictionary<string, object>>();
 
@@ -72,6 +74,8 @@ namespace WaterTubeDesktop
                     if (token.Length != 0 && cfg.CustomWsUrl.Length != 0)
                         try { cfg.CustomToken = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(token), null, DataProtectionScope.CurrentUser)); } catch { }
                     cfg.PinOff = JsonHelper.Bool(d,"pinOff",false);
+                    cfg.MinimizeToTray = JsonHelper.Bool(d,"minimizeToTray",true);
+                    cfg.CloseToTray = JsonHelper.Bool(d,"closeToTray",true);
                     cfg.CertPin = JsonHelper.Str(d,"certPin","");
                     cfg.AllowControl = JsonHelper.Int(d, "version", 1) >= 2 && JsonHelper.Bool(d, "allowControl", false);
                     cfg.AllowFiles = JsonHelper.Int(d, "version", 1) >= 2 && JsonHelper.Bool(d, "allowFiles", false);
@@ -142,6 +146,8 @@ namespace WaterTubeDesktop
                     { "protectedToken", string.IsNullOrEmpty(CustomToken) ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(CustomToken), null, DataProtectionScope.CurrentUser)) },
                     { "version", 2 },
                     { "pinOff", PinOff },
+                    { "minimizeToTray", MinimizeToTray },
+                    { "closeToTray", CloseToTray },
                     { "certPin", CertPin },
                     { "allowControl", AllowControl },
                     { "allowFiles", AllowFiles },

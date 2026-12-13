@@ -1,6 +1,6 @@
-# 水管远控 · WaterTube Remote 1.3.1
+# 水管远控 · WaterTube Remote 1.3.2
 
-**Windows 1.3.1 修复版**　修复密码、画质、调控和键盘菜单关闭时可能崩溃的问题，减少设备列表闪烁、拖动窗口时的布局跳变和全屏切换时的工具栏抖动。Mac、Android、网页和服务端沿用 1.3.0。升级便携版前先退出程序，解压到原目录即可保留 `data` 里的设备码和设置。
+**Windows 1.3.2**　新增关闭和最小化到托盘，保留 1.3.1 的菜单崩溃和界面抖动修复。Mac、Android、网页和服务端沿用 1.3.0。升级便携版前先退出程序，解压到原目录即可保留 `data` 里的设备码和设置。
 
 从 Windows、Mac、Android 或浏览器连接一台有人确认的 Windows 电脑。Windows 主界面用 WinForms 实现，双击即可启动。默认关闭共享、远端键鼠、文件接收和接力。
 
@@ -10,7 +10,7 @@
 
 | 平台 | 发行文件 | 可以做什么 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.1/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.1/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
+| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.2/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.2/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
 | macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
 | Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-Android.apk) | 控制 Windows，建议使用新版 Android System WebView |
 | Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |
@@ -30,6 +30,15 @@ Windows 需要 .NET Framework 4.8 和 [Visual C++ x64 运行库](https://aka.ms/
 **跨网使用设备码**　两端填写同一可信信令服务的 WSS 地址与访问令牌，详见[部署说明](deploy/SETUP.md)。需要自签名证书时，Windows 支持填写完整的 SHA-256 指纹。公网版浏览器需要浏览器认可的证书。
 
 **免账号手动配对**　先开启 Windows 共享。在网页、Android 或 Mac 上点「手动配对」，输入密码并生成邀请。将整段 `WT1.` 邀请交给 Windows 端，在顶部「网页配对」生成应答，再将应答粘回控制端。3 分钟内完成交换。邀请和应答含网络地址，请私下传递。此路径使用 Cloudflare STUN 尝试直连，不支持 TCP 中转。
+
+## Windows 托盘与后台运行
+
+主窗口默认在最小化或点关闭按钮时收进右下角系统托盘，也可以点击左侧「收起到托盘」。如果没看见水管图标，展开时钟旁的隐藏图标。收起主窗口会保留当前共享状态和已批准的会话。独立的远控画面窗口仍可正常使用。
+
+- **打开窗口**　单击托盘图标、点击连接通知或再次运行程序。新请求仍须在主窗口确认，超时后自动失效。
+- **暂停或停止**　右键单击图标可以暂停或继续当前共享、拒绝请求、断开会话或关闭共享。只断开会话仍可接收新请求。
+- **彻底退出**　右键选择「退出水管远控」，或在「设置」点击「退出应用」。安装更新前请先退出。
+- **更改习惯**　在「设置 → 应用偏好」分别调整最小化和关闭行为。关闭后台运行选项后，点主窗口关闭按钮就会退出。
 
 ## 从手机或网页操作
 

@@ -85,7 +85,7 @@ namespace WaterTubeDesktop
                 }
                 catch
                 {
-                    MessageBox.Show("WaterTube Remote 已在后台运行，请在右下角系统托盘双击图标打开。", "WaterTube Remote", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("WaterTube Remote 已在后台运行，请单击右下角系统托盘图标打开。", "WaterTube Remote", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 return 0;
             }

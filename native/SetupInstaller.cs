@@ -444,7 +444,7 @@ namespace WaterTubeSetup
         internal static void EnsureClosed(string exe)
         {
             try { using (File.Open(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
-            catch (IOException) { throw new IOException("请先退出正在运行的水管远控，包括系统托盘中的程序。"); }
+            catch (IOException) { throw new IOException("请右键单击任务栏右下角的水管远控图标，选择「退出水管远控」后重试。"); }
         }
 
         internal static readonly string DesktopLink = Path.Combine(

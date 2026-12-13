@@ -21,7 +21,6 @@ namespace WaterTubeDesktop
         readonly string[] pages={"远程连接","设备列表","网络","设置"};
         readonly ActionButton[] nav=new ActionButton[4];
         readonly Panel[] page=new Panel[4];
-        readonly NotifyIcon tray;
         Panel rail,header;
         Surface identity,remote,devices,access,options,netBox,wake;
         Label title,feedback,pass,deviceId,localStatus,peerTitle,empty,serverResult,version,approval,localName,policy;
@@ -69,7 +68,7 @@ namespace WaterTubeDesktop
             ChangePage(0);
             ApplyTheme();
             RefreshState();
-            Resize+=(s,e)=>Reflow();
+            Resize+=(s,e)=>WindowResized();
             KeyDown+=(s,e)=>
             {
                 if (e.KeyCode==Keys.F11)
@@ -84,29 +83,27 @@ namespace WaterTubeDesktop
             KeyUp+=(s,e)=>{if(e.KeyCode==Keys.F11)fullKeyDown=false;};
             Deactivate+=(s,e)=>fullKeyDown=false;
             if (preview) return;
-            var menu=new ContextMenuStrip();
-            menu.Items.Add("打开水管远控",null,(s,e)=>RestoreFromTray());
-            menu.Items.Add("断开会话",null,(s,e)=>End("已断开连接",true));
-            menu.Items.Add("退出",null,(s,e)=>Close());
-            tray=new NotifyIcon {Icon=Icon,Text="水管远控",ContextMenuStrip=menu};
-            tray.DoubleClick+=(s,e)=>RestoreFromTray();
-            Shown+=(s,e)=>{tray.Visible=true;StartNetwork(); if(cfg.AutoCheckUpdate) CheckUpdate();};
+            InitializeTray();
+            Shown+=(s,e)=>{ShowTray();StartNetwork();if(cfg.AutoCheckUpdate) CheckUpdate();};
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            if(e.CloseReason==CloseReason.UserClosing && cfg.CloseToTray && !exitRequested && HideToTray())
+                e.Cancel=true;
+            base.OnFormClosing(e);
+            if(e.Cancel || closing) return;
             closing=true;
             timer.Stop();
             End("",true);
             network.Dispose();
             if(socket!=null) socket.Dispose();
-            if(tray!=null) tray.Dispose();
-            base.OnFormClosing(e);
+            DisposeTray();
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) {timer.Dispose();tips.Dispose();}
+            if (disposing) {DisposeTray();timer.Dispose();tips.Dispose();}
             base.Dispose(disposing);
         }
 
@@ -129,13 +126,6 @@ namespace WaterTubeDesktop
                 fullscreen=!fullscreen;
             }
             finally { changingFull=false;Reflow(); }
-        }
-
-        public void RestoreFromTray()
-        {
-            Show();
-            if(WindowState==FormWindowState.Minimized) WindowState=FormWindowState.Normal;
-            Activate();
         }
 
         Label Caption(Control parent,string text,int size=14,bool bold=false,bool muted=false,string family="Microsoft YaHei UI")
@@ -224,6 +214,7 @@ namespace WaterTubeDesktop
                 Controls.Add(page[i]);
             }
             Place(ButtonFor(rail,"命令行","\uE756",OpenConsole,"nav","打开水管命令行  Ctrl + K"),14,331,160,44);
+            toTray=ButtonFor(rail,"收起到托盘","\uE74A",()=>HideToTray(),"nav","收起到托盘，保持后台运行");
             theme=ButtonFor(rail,"深色模式","\uE708",()=>{cfg.Theme=Ink.Night?"pearl":"twilight";Save();ApplyTheme();},"nav");
             version=Caption(rail,"v"+AppVersion+"   ·   Windows x64",12,false,true,"Segoe UI");
             header=new BufferedPanel();Controls.Add(header);
@@ -306,14 +297,17 @@ namespace WaterTubeDesktop
             Place(Caption(access,"即使免密码，仍需在本机确认每次连接。",13,false,true),28,285,290,39);
             Place(ButtonFor(access,"打开收件目录","\uE8B7",OpenDownloads,"subtle"),28,334,164,42);
             options=Sheet(page[3],"应用偏好");
-            Check(options,"开机时启动水管远控",84,!preview&&IsAutoStartEnabled(),SetAutoStart);
-            Check(options,"启动时检查新版本",138,cfg.AutoCheckUpdate,v=>cfg.AutoCheckUpdate=v);
-            Place(Caption(options,"WaterTube Remote     "+AppVersion,16,true,false,"Segoe UI"),28,220,284,34);
-            Place(ButtonFor(options,"检查更新","",CheckUpdate,"subtle"),28,268,120,42);
-            Place(ButtonFor(options,"版本发布页","\uE8A7",()=>Process.Start("https://github.com/Watertube-bilibili/watertube-remote/releases")) ,157,268,140,42);
-            Place(ButtonFor(options,"本机 CMD","",()=>LocalTerminal(false),"subtle"),28,393,118,42);
-            Place(ButtonFor(options,"本机 PowerShell","",()=>LocalTerminal(true),"subtle"),154,393,143,42);
-            Place(ButtonFor(options,"预览远控窗口","\uE7F4",()=>new RemoteViewerForm(this,"demo","离线预览",NativeHostEngine.GetMonitorsList(),null,true).Show(),"subtle"),28,334,180,42);
+            Check(options,"最小化时收起到托盘",72,cfg.MinimizeToTray,v=>cfg.MinimizeToTray=v);
+            Check(options,"点关闭按钮时在托盘后台运行",113,cfg.CloseToTray,v=>cfg.CloseToTray=v);
+            Check(options,"开机时启动水管远控",154,!preview&&IsAutoStartEnabled(),SetAutoStart);
+            Check(options,"启动时检查新版本",195,cfg.AutoCheckUpdate,v=>cfg.AutoCheckUpdate=v);
+            Place(Caption(options,"WaterTube Remote     "+AppVersion,16,true,false,"Segoe UI"),28,243,284,34);
+            Place(ButtonFor(options,"检查更新","",CheckUpdate,"subtle"),28,288,122,42);
+            Place(ButtonFor(options,"版本发布页","\uE8A7",()=>Process.Start("https://github.com/Watertube-bilibili/watertube-remote/releases")),159,288,150,42);
+            Place(ButtonFor(options,"本机 CMD","",()=>LocalTerminal(false),"subtle"),28,344,122,42);
+            Place(ButtonFor(options,"本机 PowerShell","",()=>LocalTerminal(true),"subtle"),159,344,150,42);
+            Place(ButtonFor(options,"退出应用","",ExitApplication,"subtle"),28,400,122,42);
+            Place(ButtonFor(options,"预览远控窗口","\uE7F4",()=>new RemoteViewerForm(this,"demo","离线预览",NativeHostEngine.GetMonitorsList(),null,true).Show(),"subtle"),159,400,150,42);
         }
 
 
@@ -494,7 +488,7 @@ namespace WaterTubeDesktop
         {
             ChangePage(0);
             approval.Text=CleanName(name)+(handover?" 请求接力":" 请求连接")+"   ·   "+(cfg.AllowControl?"允许控制电脑":"仅查看屏幕")+(cfg.AllowFiles?"，可发文件":"");
-            if(tray!=null) tray.ShowBalloonTip(4000,"水管远控","有新的连接请求，请在主窗口确认。",ToolTipIcon.Info);
+            TrayMessage("有新的连接请求，单击查看。需要你在主窗口确认。");
             RefreshState();
         }
 
@@ -528,7 +522,7 @@ namespace WaterTubeDesktop
             policy.Text=Busy?(approving?"请确认下方的连接请求":active!=null&&active.Approved?active.Route+"  ·  已连接":"正在建立加密连接…"):"对方已关闭密码时，密码框留空即可";
             peerTitle.Visible=refresh.Visible=!approving;more.Visible=!approving&&tab==0;
             accept.Visible=deny.Visible=approval.Visible=approving;
-            RefreshDevices();Reflow();
+            RefreshDevices();RefreshTray();Reflow();
         }
 
         void Reflow()
@@ -546,7 +540,7 @@ namespace WaterTubeDesktop
             int room=Math.Min(780,h-top-130);
             int col=(full-20)/2;
             int col2=full-col-20;
-            Place(rail,0,0,188,h);Place(theme,14,h-118,160,42);Place(version,31,h-65,146,30);
+            Place(rail,0,0,188,h);Place(toTray,14,h-173,160,42);Place(theme,14,h-118,160,42);Place(version,31,h-65,146,30);
             Place(header,left,top+18,full,56);Place(title,0,0,250,56);
             Place(manual,full-356,8,121,40);Place(status,full-223,8,171,40);Place(header.Controls["full"],full-40,8,40,40);
             Place(feedback,left,top+room+91,full,34);

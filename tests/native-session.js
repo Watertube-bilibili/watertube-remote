@@ -60,7 +60,7 @@ async function exerciseConsent(dir) {
   const sources = fs.readdirSync(nativeDir)
     .filter(file => file.endsWith('.cs') && !excluded.has(file))
     .map(file => path.join(nativeDir, file));
-  compile(exe, [...sources, path.join(__dirname, 'NativeConsent.cs'), path.join(__dirname, 'NativeUi.cs')], [
+  compile(exe, [...sources, path.join(__dirname, 'NativeConsent.cs'), path.join(__dirname, 'NativeUi.cs'), path.join(__dirname, 'NativeTray.cs')], [
     '/target:exe', '/main:WaterTubeDesktop.WaterTubeMainForm', '/define:TEST_CAPTURE',
     '/r:System.Security.dll', '/r:System.Net.Http.dll', '/r:System.Web.Extensions.dll'
   ]);

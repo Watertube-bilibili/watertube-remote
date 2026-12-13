@@ -159,6 +159,7 @@ namespace WaterTubeDesktop
         {
             var path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"menu-test-home");
             VerifyPasswordMenu(path);
+            VerifyTrayLifecycle(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"tray-test-home"));
             using(var previewForm=new WaterTubeMainForm(path,true))
             {
                 try {previewForm.VerifyStableLayout();}
