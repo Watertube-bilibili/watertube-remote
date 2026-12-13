@@ -37,6 +37,23 @@
     try { localStorage.setItem('wt_appearance', dark ? 'dark' : 'light'); } catch {}
   };
   text('platform', platform + ' 控制端');
+  // Packaged clients block navigation. Show the bundled terms in place.
+  $('font-notice').ontoggle = async () => {
+    if (!$('font-notice').open) return;
+    if (location.protocol === 'file:') {
+      $('font-file').hidden = false;
+      return;
+    }
+    try {
+      const response = await fetch('./fonts/LICENSE.txt', { redirect: 'error' });
+      if (!response.ok) throw new Error();
+      // The original file is padded with NULs after the license.
+      text('font-license', (await response.text()).replace(/\0+$/, ''));
+      $('font-notice').ontoggle = null;
+    } catch {
+      text('font-license', 'Copyright 2021 Huawei Device Co., Ltd.\n暂时无法读取字体许可，请收起后重试。');
+    }
+  };
   document.querySelectorAll('nav a').forEach((link) => {
     link.onclick = () => {
       document.querySelector('nav .selected')?.classList.remove('selected');
