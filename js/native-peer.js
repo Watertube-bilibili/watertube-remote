@@ -31,6 +31,23 @@
     throw new Error('Expected binary data');
   }
 
+  // A mobile document provider may stop responding while a file is in use.
+  // Keep only the current read interruptible; racing every chunk against the
+  // same long-lived promise would retain callbacks for the whole transfer.
+  async function readFileChunk(op, file, start, end) {
+    let timeout;
+    try {
+      return await new Promise((resolve, reject) => {
+        op.stopRead = resolve;
+        timeout = setTimeout(() => reject(new Error('读取文件超时，请重新选择文件。')), 30000);
+        bytesOf(file.slice(start, end)).then(resolve, reject);
+      });
+    } finally {
+      clearTimeout(timeout);
+      op.stopRead = null;
+    }
+  }
+
   function approvedMonitors(list) {
     if (!Array.isArray(list)) return [];
     const monitors = [];
@@ -55,6 +72,8 @@
       this.canControl = false;
       this.allowFiles = false;
       this.monitor = 0;
+      this.monitorRevision = 0;
+      this.awaitingMonitor = false;
       this.closed = false;
       this.pendingIce = [];
       this.signalQueue = Promise.resolve();
@@ -214,6 +233,7 @@
         this.approved = true;
         this.canControl = msg.control === true;
         this.allowFiles = msg.files === true;
+        this.supportsMonitorRevision = msg.monitorRevision === true;
         if (!this.canControl) this.viewOnly = true;
         this.heartbeat = setInterval(() => {
           this.send('native-meta', { type: 'ping', ts: Date.now() });
@@ -247,12 +267,23 @@
       this.partial = null;
       const width = bytes[0] | (bytes[1] << 8);
       const height = bytes[2] | (bytes[3] << 8);
-      const start = 5 + bytes[4];
+      let start = 5 + bytes[4];
       if (!width || !height || start >= bytes.length || this.decoder.decode(bytes.subarray(5, start)) !== this.sessionId)
         throw new Error('Invalid frame');
-      // An initial frame can race the authorization on the other SCTP stream.
-      // Acknowledge it to avoid stalling the host, but only display after consent.
-      if (this.approved) await this.cb.onFrame?.(bytes.subarray(start), width, height);
+      // Only negotiated switches use WTM1 followed by a little-endian int32.
+      // Untagged images remain valid for legacy hosts and the initial screen.
+      const revision = this.monitorRevision;
+      const tagged = bytes[start] === 0x57 && bytes[start + 1] === 0x54 &&
+        bytes[start + 2] === 0x4d && bytes[start + 3] === 0x31;
+      const matches = revision === 0 ? !tagged : tagged && bytes.length > start + 8 &&
+        new DataView(bytes.buffer, bytes.byteOffset + start + 4, 4).getInt32(0, true) === revision;
+      if (this.approved && matches) {
+        if (tagged) start += 8;
+        await this.cb.onFrame?.(bytes.subarray(start), width, height);
+        if (revision === this.monitorRevision) this.awaitingMonitor = false;
+      }
+      // Frames can race approval or a newer screen request on the other SCTP
+      // stream. Always ACK complete stale frames so the host can send the next.
       if (!this.closed && this.frames.readyState === 'open') this.frames.send(new Uint8Array([0]));
     }
 
@@ -275,8 +306,14 @@
     setStream(quality = 'native', fps = 60, monitor) {
       if (!this.approved || this.closed || !qualities.has(quality)) return false;
       if (monitor != null && Number.isInteger(monitor) && monitor >= 0 && monitor < 16 && monitor !== this.monitor) {
-        if (!this.send('native-input', { type: 'monitor', monitor })) return false;
+        const change = { type: 'monitor', monitor };
+        if (this.supportsMonitorRevision) change.revision = this.monitorRevision % 0x7fffffff + 1;
+        if (!this.send('native-input', change)) return false;
         this.monitor = monitor;
+        if (change.revision) {
+          this.monitorRevision = change.revision;
+          this.awaitingMonitor = true;
+        }
       }
       const target = quality === 'unlimited' ? 144 : Math.max(15, Math.min(144, Math.round(Number(fps) || 60)));
       return this.send('native-input', { type: 'stream-config', quality, fps: target });
@@ -292,6 +329,7 @@
 
     sendInput(input) {
       if (this.closed || !this.approved || !this.canControl || this.viewOnly || !input) return false;
+      if (this.awaitingMonitor && input.type !== 'releaseAll') return false;
       if (!['move', 'mouse', 'wheel', 'key', 'releaseAll', 'text'].includes(input.type)) return false;
       if (input.type === 'text' && (typeof input.text !== 'string' || !input.text.length ||
           input.text.length > 500 || /[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]/u.test(input.text))) return false;
@@ -318,12 +356,14 @@
         throw new Error('单个文件不能超过 1 GB。');
       const fileName = file.name;
       if (typeof fileName !== 'string' || !fileName.trim() || fileName.length > 220 ||
-          /[<>:"/\\|?*\x00-\x1f]|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(fileName))
+          /[<>:"/\\|?*\x00-\x1f]|[. ]$|^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i.test(fileName))
         throw new Error('文件名无效，请重命名后再发送。');
       const transferId = Array.from(root.crypto.getRandomValues(new Uint8Array(16)),
         n => n.toString(16).padStart(2, '0')).join('');
       const op = this.upload = { transferId };
-      const finished = new Promise(resolve => { op.finish = resolve; });
+      const finished = new Promise(resolve => {
+        op.finish = () => { op.stopRead?.(); resolve(); };
+      });
       let timeout;
       try {
         // Leave room for live controls on the ordered stream. Never load the
@@ -337,7 +377,7 @@
           }
           if (op.reply || op.error) break;
           const end = Math.min(file.size, offset + 32768);
-          const bytes = await bytesOf(file.slice(offset, end));
+          const bytes = await readFileChunk(op, file, offset, end);
           if (op.reply || op.error) break;
           if (bytes.length !== end - offset) throw new Error('无法完整读取文件。');
           op.started = true;
@@ -405,10 +445,11 @@
       canvas.addEventListener('pointerdown', e => this.down(e));
       canvas.addEventListener('pointermove', e => this.move(e));
       canvas.addEventListener('pointerup', e => this.up(e));
-      canvas.addEventListener('pointercancel', () => this.release());
-      canvas.addEventListener('lostpointercapture', e => {
+      const cancelled = e => {
         if (this.touches.has(e.pointerId) || this.mouse?.id === e.pointerId) this.release();
-      });
+      };
+      canvas.addEventListener('pointercancel', cancelled);
+      canvas.addEventListener('lostpointercapture', cancelled);
       canvas.addEventListener('wheel', e => this.wheel(e), { passive: false });
       canvas.addEventListener('blur', () => this.release());
       root.addEventListener?.('blur', () => this.release());
@@ -514,10 +555,11 @@
       const direct = this.point(p);
       const touch = e.pointerType === 'touch';
       if (!touch && (!direct || !mouseButtons[e.button] || this.touches.size || this.isViewOnly())) return;
-      if (touch && this.mouse) return;
+      if (this.mouse || this.touches.has(e.pointerId)) return;
       e.preventDefault();
       this.canvas.focus({ preventScroll: true });
-      this.canvas.setPointerCapture?.(e.pointerId);
+      try { this.canvas.setPointerCapture?.(e.pointerId); }
+      catch { return; } // The pointer can end while focus moves away from the IME.
       if (!touch) {
         this.mouse = { id: e.pointerId, button: mouseButtons[e.button] };
         this.pointer(direct, this.mouse.button, 'down');

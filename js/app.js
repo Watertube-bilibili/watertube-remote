@@ -397,6 +397,7 @@
     $('monitor-field').hidden = s.monitors.length < 2;
     updateViewOnly();
     applyStream();
+    if (s !== session) return;
     rtt = frames = 0;
     let last = performance.now();
     streamTimer = setInterval(() => {
@@ -410,6 +411,9 @@
 
   async function draw(s, jpeg, width, height) {
     if (s !== session || !s.peer.approved || width * height > 36000000) return;
+    // A decoder can finish after several switches, even back to this monitor.
+    const epoch = s.monitorEpoch;
+    const current = () => s === session && s.peer.approved && epoch === s.monitorEpoch;
     const blob = new Blob([jpeg], { type: 'image/jpeg' });
     let bitmap, url;
     try {
@@ -419,7 +423,7 @@
         bitmap.src = url = URL.createObjectURL(blob);
         await bitmap.decode();
       }
-      if (s !== session || !s.peer.approved) return;
+      if (!current()) return;
       if (bitmap.width !== width || bitmap.height !== height) throw new Error('Frame size mismatch');
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
@@ -431,6 +435,8 @@
         if (document.activeElement !== $('ime') && !options.open) canvas.focus();
       }
       frames++;
+    } catch (err) {
+      if (current()) throw err;
     } finally {
       bitmap?.close?.();
       if (url) URL.revokeObjectURL(url);
@@ -439,14 +445,14 @@
 
   function finish(message, error = false, notify = true) {
     const s = session;
-    if (!s) return;
+    if (!s || s.ending) return;
+    s.ending = true;
     release();
     showKeyboard(false);
     touch.reset();
     $('file-task').hidden = true;
-    $('file-picker').value = '';
+    resetPicker(s);
     text('file-note', '');
-    $('file-picker').onchange = null;
     session = null;
     clearTimeout(s.timer);
     clearInterval(streamTimer);
@@ -471,12 +477,14 @@
   window.addEventListener('pagehide', () => {
     finish('已断开连接。');
     disconnect();
-    $('token').value = '';
+    $('pin').value = $('manual-pin').value = $('token').value = '';
   });
 
   const options = $('options');
   const presets = Array.from(document.querySelectorAll('[data-quality]'));
+  let preferredFps = $('fps').value;
   function chooseQuality(name) {
+    if (quality !== 'unlimited') preferredFps = $('fps').value;
     quality = name;
     for (const btn of presets) {
       const selected = btn.dataset.quality === name;
@@ -484,18 +492,27 @@
       if (selected) setCaption('preferences', btn.textContent);
     }
     $('fps').disabled = name === 'unlimited';
-    if (name === 'unlimited') $('fps').value = '144';
-    else if (name === 'native') $('fps').value = '60';
+    $('fps').value = name === 'unlimited' ? '144' : preferredFps;
     text('quality-note', name === 'unlimited' ? '不缩小画面，使用最高画质，目标 144 FPS。实际帧率取决于网络与设备。' :
       name === 'native' ? '原始屏幕分辨率，兼顾清晰度与流畅度。' : '限制画面高度，在较慢的网络下减少流量。');
   }
   function applyStream() {
+    const s = session;
+    if (!s?.peer?.approved) return;
     const monitor = Number($('monitor').value);
-    if (session?.peer && monitor !== session.monitor) {
+    const switching = monitor !== (s.monitor ?? 0);
+    if (switching) {
+      release();
       touch.reset();
-      session.monitor = monitor;
+      if (s !== session) return;
     }
-    session?.peer?.setStream(quality, Number($('fps').value), monitor);
+    if (!s.peer.setStream(quality, Number($('fps').value), monitor) || s !== session || !switching) return;
+    s.monitor = monitor;
+    s.monitorEpoch = (s.monitorEpoch || 0) + 1;
+    canvas.hidden = true;
+    canvas.width = canvas.height = 1;
+    $('frame-note').hidden = false;
+    updateViewOnly();
   }
   presets.forEach(btn => { btn.onclick = () => chooseQuality(btn.dataset.quality); });
   document.querySelectorAll('.settings').forEach(btn => {
@@ -503,7 +520,7 @@
   });
   options.onclose = () => {
     applyStream();
-    if (!$('session').hidden) canvas.focus();
+    if (!$('session').hidden && !canvas.hidden) canvas.focus();
   };
   $('close-options').onclick = $('apply').onclick = () => options.close();
   const full = $('fullscreen');
@@ -545,59 +562,80 @@
     if (peer.viewOnly) showKeyboard(false);
   }
   $('view').onclick = () => {
+    const s = session;
+    if (!s?.peer?.approved || !s.peer.canControl) return;
     release();
-    if (session.sending) session.peer.cancelFile();
-    session.peer.setViewOnly(!session.peer.viewOnly);
+    if (s !== session) return;
+    resetPicker(s);
+    s.peer.setViewOnly(!s.peer.viewOnly);
+    if (s !== session) return;
     updateViewOnly();
     canvas.focus();
   };
 
   // The picker is opened only by a user action and tied to this approved peer.
-  const picker = $('file-picker');
+  let picker = $('file-picker');
+  function resetPicker(s) {
+    s.pendingFile = null;
+    picker.onchange = null;
+    picker.value = '';
+  }
   $('file-send').onclick = () => {
     const s = session;
     if (!canInput() || !s.peer.allowFiles || s.sending) return;
     release();
+    if (s !== session) return;
     showKeyboard(false);
-    picker.value = '';
-    picker.onchange = async () => {
-      const file = picker.files[0];
-      picker.value = '';
-      if (!file || s !== session || !canInput() || !s.peer.allowFiles || s.sending) return;
-      const meter = $('file-progress');
-      $('file-task').hidden = false;
-      meter.hidden = true;
-      text('file-close', '关闭');
-      if (!file.size || file.size > 1024 ** 3) {
-        text('file-note', '请选择非空文件，单个文件最大 1 GiB。');
-        return;
-      }
-      s.sending = true;
-      updateViewOnly();
-      meter.value = 0;
-      meter.hidden = false;
-      text('file-close', '取消');
-      text('file-note', '等待对方接收 · ' + file.name);
-      try {
-        await s.peer.sendFile(file, (sent, total) => {
-          if (s !== session || !s.sending) return;
-          meter.value = sent / total;
-          text('file-note', (sent === total ? '等待保存' : Math.floor(meter.value * 100) + '%') + ' · ' + file.name);
-        });
-        if (s === session) text('file-note', '对方已保存 · ' + file.name);
-      } catch (e) {
-        if (s === session) text('file-note', e.message || '发送失败，请重试。');
-      } finally {
-        s.sending = false;
-        if (s === session) {
-          meter.hidden = true;
-          text('file-close', '关闭');
-          updateViewOnly();
-        }
-      }
+    resetPicker(s);
+    // Delayed native results must never reach another request or peer.
+    const next = picker.cloneNode(false);
+    picker.replaceWith(next);
+    picker = next;
+    next.onchange = () => {
+      const file = next.files[0];
+      next.value = '';
+      next.onchange = null;
+      if (!file || next !== picker || s !== session) return;
+      // Android can deliver the file before the WebView resumes.
+      if (document.hidden) { s.pendingFile = file; return; }
+      return sendPickedFile(s, file);
     };
     picker.click();
   };
+  async function sendPickedFile(s, file) {
+    if (s !== session || !canInput() || !s.peer.allowFiles || s.sending) return;
+    const meter = $('file-progress');
+    $('file-task').hidden = false;
+    meter.hidden = true;
+    text('file-close', '关闭');
+    if (!file.size || file.size > 1024 ** 3) {
+      text('file-note', '请选择非空文件，单个文件最大 1 GiB。');
+      return;
+    }
+    s.sending = true;
+    updateViewOnly();
+    meter.value = 0;
+    meter.hidden = false;
+    text('file-close', '取消');
+    text('file-note', '等待对方接收 · ' + file.name);
+    try {
+      await s.peer.sendFile(file, (sent, total) => {
+        if (s !== session || !s.sending) return;
+        meter.value = sent / total;
+        text('file-note', (sent === total ? '等待保存' : Math.floor(meter.value * 100) + '%') + ' · ' + file.name);
+      });
+      if (s === session) text('file-note', '对方已保存 · ' + file.name);
+    } catch (e) {
+      if (s === session) text('file-note', e.message || '发送失败，请重试。');
+    } finally {
+      s.sending = false;
+      if (s === session) {
+        meter.hidden = true;
+        text('file-close', '关闭');
+        updateViewOnly();
+      }
+    }
+  }
   $('file-close').onclick = () => {
     if (session?.sending) session.peer.cancelFile();
     else $('file-task').hidden = true;
@@ -627,6 +665,7 @@
   }
   function changeTray(mode) {
     release();
+    if (!session?.peer?.approved) return;
     showKeyboard(!!mode, mode);
   }
   $('keyboard').onclick = () => changeTray($('keyboard').getAttribute('aria-expanded') === 'true' ? null : keyboardMode);
@@ -655,7 +694,8 @@
   }
   function commitText() {
     clearTimeout(commitTimer);
-    if (composing || document.activeElement !== ime || tray.hidden || !canInput()) return;
+    if (document.activeElement !== ime || tray.hidden || !canInput()) return resetText();
+    if (composing) return;
     const value = ime.value.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
     ime.value = '';
     let chunk = '';
@@ -670,7 +710,10 @@
   }
   ime.addEventListener('compositionstart', () => { composing = true; });
   ime.addEventListener('compositionend', () => { composing = false; commitTimer = setTimeout(commitText, 0); });
-  ime.oninput = e => { if (!e.isComposing && !composing) commitText(); };
+  ime.oninput = e => {
+    if (!canInput() || tray.hidden || document.activeElement !== ime) return resetText();
+    if (!e.isComposing && !composing) commitText();
+  };
   ime.onbeforeinput = e => {
     if (composing || e.isComposing || ime.value) return;
     const vk = { deleteContentBackward: 8, deleteContentForward: 46, insertLineBreak: 13, insertParagraph: 13 }[e.inputType];
@@ -766,7 +809,10 @@
 
   // Store layout only. During editing the keys can be dragged without
   // forwarding clicks or keypresses. Positions remain relative on rotation.
-  const overlay = $('game-overlay'), held = new Map();
+  const overlay = $('game-overlay'), held = new Map(), physical = new Map();
+  function isHeld(vk) {
+    return [...held.values(), ...physical.values()].includes(vk);
+  }
   const defaults = () => [
     { label: 'W', x: .20, y: .54 }, { label: 'A', x: .07, y: .78 },
     { label: 'S', x: .20, y: .78 }, { label: 'D', x: .33, y: .78 },
@@ -805,15 +851,16 @@
       btn.oncontextmenu = e => e.preventDefault();
       btn.onpointerdown = e => {
         e.preventDefault();
-        if (!canInput() || e.button !== 0 || dragging || held.has(e.pointerId)) return;
-        btn.setPointerCapture(e.pointerId);
+        if (!canInput() || e.button !== 0 || dragging != null || held.has(e.pointerId)) return;
+        try { btn.setPointerCapture(e.pointerId); } catch { return; }
         if (gameEdit) {
           selectGameKey(item);
           dragging = e.pointerId;
         } else {
-          if (![...held.values()].includes(vk)) key(vk, 'down');
+          const down = isHeld(vk);
           held.set(e.pointerId, vk);
           btn.setAttribute('aria-pressed', 'true');
+          if (!down) key(vk, 'down');
         }
       };
       btn.onpointermove = e => {
@@ -827,8 +874,8 @@
       btn.onlostpointercapture = btn.onpointercancel = btn.onpointerup = e => {
         if (dragging === e.pointerId) { dragging = null; saveLayout(); }
         if (held.delete(e.pointerId)) {
-          if (![...held.values()].includes(vk)) key(vk, 'up');
-          btn.setAttribute('aria-pressed', 'false');
+          if (!isHeld(vk)) key(vk, 'up');
+          if (![...held.values()].includes(vk)) btn.setAttribute('aria-pressed', 'false');
         }
       };
       overlay.append(btn);
@@ -896,6 +943,7 @@
   $('zoom-out').onclick = () => touch.zoomBy(.8);
 
   function release() {
+    physical.clear();
     touch.release();
     input({ type: 'releaseAll' });
     clearModifiers();
@@ -905,21 +953,37 @@
     for (const btn of overlay.children) btn.setAttribute('aria-pressed', 'false');
   }
   // Capture physical keys only while the remote picture has keyboard focus.
-  for (const action of ['down', 'up']) {
-    canvas.addEventListener('key' + action, e => {
-      if (e.key === 'Escape') { canvas.blur(); return; }
-      if (!canInput() || e.metaKey || e.isComposing || e.keyCode === 229 || gameEdit) return;
-      const vk = /^Key[A-Z]$/.test(e.code) ? keys[e.code.slice(3)] :
-        /^Digit\d$/.test(e.code) ? keys[e.code.slice(5)] : e.keyCode;
-      if (!vk || vk > 254) return;
-      e.preventDefault();
-      key(vk, action);
-    });
+  function physicalId(e) {
+    return e.code && e.code !== 'Unidentified' ? e.code : e.keyCode;
   }
+  canvas.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { canvas.blur(); return; }
+    if (!canInput() || e.metaKey || e.isComposing || e.keyCode === 229 || gameEdit) return;
+    const vk = /^Key[A-Z]$/.test(e.code) ? keys[e.code.slice(3)] :
+      /^Digit\d$/.test(e.code) ? keys[e.code.slice(5)] : e.keyCode;
+    if (!vk || vk > 254) return;
+    e.preventDefault();
+    physical.set(physicalId(e), vk);
+    key(vk, 'down');
+  });
+  canvas.addEventListener('keyup', e => {
+    // Meta/IME can take over between down and up. Release only keys sent here.
+    const code = physicalId(e);
+    const vk = physical.get(code);
+    if (!vk) return;
+    physical.delete(code);
+    e.preventDefault();
+    if (!isHeld(vk)) key(vk, 'up');
+  });
   canvas.onblur = release;
   window.addEventListener('blur', release);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) release();
-    else if (!$('session').hidden) updateViewOnly();
+    else if (session && !$('session').hidden) {
+      updateViewOnly();
+      const file = session.pendingFile;
+      session.pendingFile = null;
+      if (file) sendPickedFile(session, file);
+    }
   });
 })();
