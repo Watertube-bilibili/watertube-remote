@@ -129,8 +129,6 @@ namespace WaterTubeDesktop
         [DllImport("gdi32.dll")]
         public static extern bool DeleteObject(IntPtr hObject);
 
-        [DllImport("gdi32.dll")]
-        public static extern IntPtr CreateRoundRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidthEllipse, int nHeightEllipse);
 
     }
 
@@ -185,7 +183,14 @@ namespace WaterTubeDesktop
 
         public volatile string QualityPreset = "native"; // unlimited | native | 1080p | 720p | 540p
         public volatile int TargetFps = 60;
-        public volatile int CaptureMonitor = 0;
+        // Snapshot monitor and revision together before capture. A switch can
+        // arrive while GDI is still encoding the previous screen.
+        internal sealed class DisplaySelection
+        {
+            public readonly int Index, Revision;
+            public DisplaySelection(int index, int revision) { Index=index; Revision=revision; }
+        }
+        public volatile DisplaySelection Display=new DisplaySelection(0,0);
 
 
 
@@ -219,7 +224,7 @@ namespace WaterTubeDesktop
             return list;
         }
 
-        public byte[] CaptureScreenJpegBytes(out int outWidth, out int outHeight)
+        public byte[] CaptureScreenJpegBytes(DisplaySelection display, out int outWidth, out int outHeight)
         {
             if (_preview)
             {
@@ -230,7 +235,7 @@ namespace WaterTubeDesktop
                 throw new InvalidOperationException("Preview cannot capture a desktop");
             }
             var screens = Screen.AllScreens;
-            int selected=CaptureMonitor;
+            int selected=display.Index;
             var scr = (selected >= 0 && selected < screens.Length) ? screens[selected] : Screen.PrimaryScreen;
             Rectangle b = scr.Bounds;
             using (var rawBmp = new Bitmap(b.Width, b.Height, PixelFormat.Format24bppRgb))
@@ -368,7 +373,7 @@ namespace WaterTubeDesktop
             }
             if (type == "monitor")
             {
-                CaptureMonitor = Math.Max(0, monitor);
+                Display=new DisplaySelection(Math.Max(0,monitor),Math.Max(0,JsonHelper.Int(cmd,"revision",0)));
                 return;
             }
             if (_preview || !_cfg.AllowControl) return;
@@ -417,20 +422,25 @@ namespace WaterTubeDesktop
         }
 
         public void CancelTransfers() { _incomingFiles.CancelAll(); }
+        public List<string> ExpireTransfers(long now) { return _incomingFiles.CancelIdle(now); }
 
         public void RestoreOnDisconnect()
         {
             ReleaseAllModifiers();
             _incomingFiles.CancelAll();
-            CaptureMonitor=0;
+            Display=new DisplaySelection(0,0);
         }
 
         public Dictionary<string, object> HandleFileMessage(Dictionary<string, object> msg)
         {
-            if (_preview || !_cfg.AllowFiles)
-                return new Dictionary<string, object> { { "type", "file-error" }, { "error", "被控端未授权文件传输" } };
+            string id=SessionWire.Field(msg,"transferId");
             if (JsonHelper.Str(msg,"type","")=="file-cancel")
-            { _incomingFiles.Cancel(JsonHelper.Str(msg,"transferId","")); return null; }
+            { _incomingFiles.Cancel(id); return null; }
+            if (_preview || !_cfg.AllowFiles)
+            {
+                _incomingFiles.CancelAll();
+                return new Dictionary<string, object> { { "type", "file-error" }, { "transferId", id }, { "error", "被控端未授权文件传输" } };
+            }
             return _incomingFiles.Receive(msg);
         }
 

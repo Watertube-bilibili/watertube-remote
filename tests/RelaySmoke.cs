@@ -123,9 +123,9 @@ internal static class RelaySmoke
             var image = new byte[450000];
             new Random(98).NextBytes(image);
             Check(host.Relay.CanSendFrame, "No initial capture capacity");
-            Check(host.Relay.TrySendFrame(image, 1280, 720, host.Id), "Cannot send frame");
+            Check(host.Relay.TrySendFrame(image, 1280, 720, host.Id, 3001), "Cannot send frame");
             var frame = viewer.Receive("native-frame");
-            Check((int)frame["w"] == 1280 && (int)frame["h"] == 720 &&
+            Check((int)frame["revision"]==3001 && (int)frame["w"] == 1280 && (int)frame["h"] == 720 &&
                 image.SequenceEqual((byte[])frame["jpegBytes"]), "Binary relay mismatch");
             Check(host.Relay.CanSendFrame && host.Relay.TrySendFrame(image, 1280, 720, host.Id), "Second frame failed");
             Check(!host.Relay.CanSendFrame, "Capture not paused while receiver stalled");

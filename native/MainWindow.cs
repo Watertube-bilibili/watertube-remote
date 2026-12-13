@@ -84,7 +84,13 @@ namespace WaterTubeDesktop
             Deactivate+=(s,e)=>fullKeyDown=false;
             if (preview) return;
             InitializeTray();
-            Shown+=(s,e)=>{ShowTray();StartNetwork();if(cfg.AutoCheckUpdate) CheckUpdate();};
+            Shown+=(s,e)=>
+            {
+                ShowTray();
+                StartNetwork();
+                if (!String.IsNullOrEmpty(cfg.LoadNotice)) Notice(cfg.LoadNotice);
+                else if(cfg.AutoCheckUpdate) CheckUpdate();
+            };
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -94,6 +100,8 @@ namespace WaterTubeDesktop
             base.OnFormClosing(e);
             if(e.Cancel || closing) return;
             closing=true;
+            ClearPending();
+            awaitingReplies.Clear();
             timer.Stop();
             End("",true);
             network.Dispose();
@@ -182,7 +190,7 @@ namespace WaterTubeDesktop
         bool Save()
         {
             if (preview || cfg.Save(baseDir)) return true;
-            Notice("当前目录无法写入，设置仅本次生效");
+            Notice("无法保存设置，改动仅本次生效");
             return false;
         }
         void Notice(string text) {feedback.Text=text;}
@@ -291,7 +299,7 @@ namespace WaterTubeDesktop
             access=Sheet(page[3],"共享权限");
             control=Check(access,"允许操作键盘和鼠标",84,cfg.AllowControl,v=>cfg.AllowControl=v);
             files=Check(access,"允许接收文件",138,cfg.AllowFiles,v=>cfg.AllowFiles=v);
-            handoff=Check(access,"允许接力，每次重新确认",192,cfg.AllowRelay,v=>{cfg.AllowRelay=v;if(registered)SendWsJson(new Packet{{"type","update-host"},{"allowRelay",v}});});
+            handoff=Check(access,"允许接力，每次重新确认",192,cfg.AllowRelay,v=>{cfg.AllowRelay=v;PublishHostSettings();});
             pinPreference=ButtonFor(access,"","",()=>PasswordMenu(pinPreference),"subtle");
             Place(pinPreference,28,240,264,42);
             Place(Caption(access,"即使免密码，仍需在本机确认每次连接。",13,false,true),28,285,290,39);

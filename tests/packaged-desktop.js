@@ -43,6 +43,48 @@ function checkPreviews(dir) {
   assert.equal(images.size, Object.keys(layouts).length, 'Distinct screens rendered identically');
 }
 
+function checkInstallerFailures(dir, run, expected) {
+  const collision = path.join(dir, 'Path collision');
+  fs.mkdirSync(path.join(collision, 'WaterTubeRemote.exe'), { recursive: true });
+  assert.throws(() => run(setup, ['--extract-only', '--dir=' + collision]), { status: 1 });
+  assert.deepEqual(fs.readdirSync(collision), ['WaterTubeRemote.exe'], 'Partial extraction after a path conflict');
+
+  const target = path.join(dir, 'Upgrade fixture');
+  fs.mkdirSync(path.join(target, 'data'), { recursive: true });
+  for (const name of ['WaterTubeRemote.exe', 'datachannel.dll', 'README.md', 'Uninstall.exe', 'data/user.txt']) {
+    fs.writeFileSync(path.join(target, name), 'original ' + name);
+  }
+  const original = packageFiles(target);
+  // Invoke only the shipped file installation routine. Never run registration or shortcut creation.
+  const upgrade = (locked = '') => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+    $ErrorActionPreference = 'Stop'
+    $assembly = [Reflection.Assembly]::LoadFrom($env:WT_TEST_SETUP)
+    $install = $assembly.GetType('WaterTubeSetup.Program').GetMethod('InstallFiles', [Reflection.BindingFlags]'NonPublic,Static')
+    if ($env:WT_TEST_LOCK) {
+      $lock = [IO.File]::Open((Join-Path $PWD.Path $env:WT_TEST_LOCK), 'Open', 'Read', 'None')
+    }
+    try {
+      if (!$install.Invoke($null, @($PWD.Path, $false))) { throw 'Expected an upgrade' }
+      if ($lock) { throw 'Overwrote locked file' }
+    } catch {
+      $reason = $_.Exception.GetBaseException()
+      if (!$lock -or $reason -isnot [IO.IOException] -or !$reason.Message.Contains($env:WT_TEST_LOCK)) { throw }
+    } finally {
+      if ($lock) { $lock.Dispose() }
+    }
+  `], target, { WT_TEST_SETUP: setup, WT_TEST_LOCK: locked });
+  for (const locked of ['README.md', 'WaterTubeRemote.exe', 'Uninstall.exe']) {
+    upgrade(locked);
+    assert.deepEqual(packageFiles(target), original, 'Partial upgrade with locked ' + locked);
+  }
+  upgrade();
+  const result = packageFiles(target);
+  assert.notEqual(result['Uninstall.exe'], original['Uninstall.exe']);
+  assert.equal(fs.readFileSync(path.join(target, 'Uninstall.exe')).subarray(0, 2).toString(), 'MZ');
+  delete result['Uninstall.exe'];
+  assert.deepEqual(result, { ...expected, 'data/user.txt': original['data/user.txt'] });
+}
+
 function verify(dir) {
   const installed = path.join(dir, 'Extracted desktop');
   const previews = path.join(dir, 'Preview output');
@@ -53,8 +95,8 @@ function verify(dir) {
     LOCALAPPDATA: path.join(profile, 'Local'), APPDATA: path.join(profile, 'Roaming') };
   fs.mkdirSync(env.LOCALAPPDATA, { recursive: true });
   fs.mkdirSync(env.APPDATA, { recursive: true });
-  const run = (exe, args, cwd = dir) => execFileSync(exe, args, {
-    cwd, env, windowsHide: true, timeout: 45000, maxBuffer: 32 * 1024 * 1024
+  const run = (exe, args, cwd = dir, extraEnv) => execFileSync(exe, args, {
+    cwd, env: { ...env, ...extraEnv }, windowsHide: true, stdio: 'pipe', timeout: 45000, maxBuffer: 32 * 1024 * 1024
   });
 
   // Fail closed on old binaries that would otherwise ignore these switches.
@@ -76,6 +118,7 @@ function verify(dir) {
   assert(!entries.some(name => /(^|\/)(data\/|desktop-config\.json|server-profile\.json|uninstall\.exe)/i.test(name)));
   run(setup, ['--extract-only', '--dir=' + installed]);
   assert.deepEqual(packageFiles(installed), expected, 'Installer and portable ZIP differ');
+  checkInstallerFailures(dir, run, expected);
 
   const desktop = path.join(installed, 'WaterTubeRemote.exe');
   const binary = fs.readFileSync(desktop);
@@ -90,7 +133,7 @@ function verify(dir) {
   for (const root of [env.LOCALAPPDATA, env.APPDATA]) {
     assert(!fs.existsSync(path.join(root, 'WaterTubeRemote')), 'Preview created a per-user app profile');
   }
-  console.log('[packaged-desktop] ' + entries.length + ' matching files, self-test, 7 offscreen previews, clean profile');
+  console.log('[packaged-desktop] ' + entries.length + ' matching files, upgrade checks, self-test, 7 offscreen previews, clean profile');
 }
 
 if (process.platform !== 'win32') {

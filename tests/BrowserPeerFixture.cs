@@ -11,6 +11,7 @@ internal static class BrowserPeerFixture
     const string Session = "browser-test";
     static PeerTransport peer;
     static bool approved;
+    static int revision;
 
     static void Emit(Packet packet)
     {
@@ -27,17 +28,23 @@ internal static class BrowserPeerFixture
             approved = true;
             peer.TrySend(new Packet {
                 { "type", "native-meta" }, { "sessionId", Session },
-                { "payload", new Packet { { "type", "approved" }, { "control", false } } }
+                { "payload", new Packet { { "type", "approved" }, { "control", false }, { "monitorRevision", true } } }
             });
         }
         else if ((string)packet["type"] == "native-input")
         {
-            if (!approved || (string)data["type"] != "stream-config" ||
+            if (approved && (string)data["type"]=="monitor")
+            {
+                revision=(int)data["revision"];
+                if (revision!=1 || (int)data["monitor"]!=1) throw new InvalidOperationException("Invalid monitor request");
+                return;
+            }
+            if (!approved || revision!=1 || (string)data["type"] != "stream-config" ||
                 (string)data["quality"] != "unlimited" || (int)data["fps"] != 144)
                 throw new InvalidOperationException("Invalid view-only command");
             byte[] image = new byte[700000];
             for (int i = 0; i < image.Length; ++i) image[i] = (byte)(i % 251);
-            if (!peer.TrySendFrame(image, 1920, 1080, Session)) throw new InvalidOperationException("Frame failed");
+            if (!peer.TrySendFrame(image, 1920, 1080, Session,revision)) throw new InvalidOperationException("Frame failed");
         }
     }
 

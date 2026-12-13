@@ -82,10 +82,10 @@ namespace WaterTubeDesktop
                         form.ChangePage(0);
                         form.ChoosePasswordOption(-1);
                     }
-                    form.pendingId="pending";
+                    form.pending=new ConnectionRequest("123456782","");
                     form.ChoosePasswordOption(2);
                     Require(!form.OptionalPin && !DesktopConfig.Load(path).PinOff,"Pending connection changed PIN mode");
-                    form.pendingId="";
+                    form.ClearPending();
                     form.ChoosePasswordOption(1);
                 }
                 finally {form.Close();}

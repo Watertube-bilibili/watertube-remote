@@ -1,23 +1,9 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.IO;
-using System.Net;
-using System.Net.NetworkInformation;
-using System.Net.Security;
-using System.Net.Sockets;
-using System.Runtime.InteropServices;
-using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
-using System.Web.Script.Serialization;
-using System.Windows.Forms;
-using Microsoft.Win32;
 
 namespace WaterTubeDesktop
 {
@@ -55,61 +41,109 @@ namespace WaterTubeDesktop
             }
         }
 
+        public string LoadNotice { get; private set; }
+        bool readOnly, backUpOriginal;
+
+        static DesktopConfig Temporary(string message)
+        {
+            return new DesktopConfig {DeviceId=Pairing.Digits(9),readOnly=true,LoadNotice=message};
+        }
+
         public static DesktopConfig Load(string baseDir)
         {
-            var cfg = new DesktopConfig();
-            string path = GetConfigPath(baseDir);
-            bool useProfile = !File.Exists(path);
+            string raw=null;
             try
             {
-                if (File.Exists(path))
-                {
-                    var d = JsonHelper.DeserializeDict(File.ReadAllText(path, Encoding.UTF8));
-                    cfg.DeviceId = JsonHelper.Str(d, "deviceId", "");
-                    cfg.Theme = JsonHelper.Str(d, "theme", "pearl");
-                    cfg.CustomWsUrl = JsonHelper.Str(d, "customWsUrl", cfg.CustomWsUrl);
-                    if (!SignalSocket.ValidUrl(cfg.CustomWsUrl) || (JsonHelper.Int(d,"version",1)<2 && cfg.CustomWsUrl.StartsWith("ws://",StringComparison.OrdinalIgnoreCase))) cfg.CustomWsUrl = "";
-                    useProfile = JsonHelper.Int(d,"version",1)<2 && cfg.CustomWsUrl.Length==0;
-                    string token = JsonHelper.Str(d, "protectedToken", "");
-                    if (token.Length != 0 && cfg.CustomWsUrl.Length != 0)
-                        try { cfg.CustomToken = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(token), null, DataProtectionScope.CurrentUser)); } catch { }
-                    cfg.PinOff = JsonHelper.Bool(d,"pinOff",false);
-                    cfg.MinimizeToTray = JsonHelper.Bool(d,"minimizeToTray",true);
-                    cfg.CloseToTray = JsonHelper.Bool(d,"closeToTray",true);
-                    cfg.CertPin = JsonHelper.Str(d,"certPin","");
-                    cfg.AllowControl = JsonHelper.Int(d, "version", 1) >= 2 && JsonHelper.Bool(d, "allowControl", false);
-                    cfg.AllowFiles = JsonHelper.Int(d, "version", 1) >= 2 && JsonHelper.Bool(d, "allowFiles", false);
-                    cfg.AllowRelay = JsonHelper.Int(d, "version", 1) >= 2 && JsonHelper.Bool(d, "allowRelay", false);
-                    cfg.PreferRelay = JsonHelper.Bool(d, "preferRelay", false);
-                    cfg.AutoCheckUpdate = JsonHelper.Int(d, "version", 1) >= 2 && JsonHelper.Bool(d, "autoCheckUpdate", false);
+                string path=GetConfigPath(baseDir);
+                try {raw=File.ReadAllText(path,Encoding.UTF8);}
+                catch (FileNotFoundException) { /* Fresh installation. */ }
+            }
+            catch (Exception)
+            {
+                // A locked or inaccessible file can contain a valid identity.
+                // Do not overwrite it later when a preference is changed.
+                return Temporary("暂时无法读取设置，已使用临时设备码。请退出后重试");
+            }
 
-                    if (d.ContainsKey("wolDevices") && d["wolDevices"] is IList)
-                    {
-                        foreach (object item in (IList)d["wolDevices"])
-                        {
-                            var wd = item as Dictionary<string, object>;
-                            if (wd != null) cfg.WolDevices.Add(wd);
-                        }
-                    }
-                    if (d.ContainsKey("recentPeers") && d["recentPeers"] is IList)
-                    {
-                        foreach (object item in (IList)d["recentPeers"])
-                        {
-                            var rp = item as Dictionary<string, object>;
-                            if (rp != null) cfg.RecentPeers.Add(rp);
-                        }
-                    }
+            var cfg=new DesktopConfig();
+            if(raw==null)
+            {
+                cfg.DeviceId=Pairing.Digits(9);
+                cfg.TryLoadServerProfile();
+                if (!cfg.Save(baseDir)) cfg.LoadNotice="当前目录不可写，设备码和设置仅本次生效";
+                return cfg;
+            }
+            try
+            {
+                var data=JsonHelper.DeserializeDict(raw);
+                int version=JsonHelper.Int(data,"version",1);
+                if (version>2) return Temporary("设置来自较新版本，原文件已保留。请升级后重试");
+                cfg.DeviceId=JsonHelper.Str(data,"deviceId","");
+                if (!Pairing.IsId(cfg.DeviceId) || version<1) throw new InvalidDataException();
+                cfg.ReadSettings(data,version);
+                return cfg;
+            }
+            catch (Exception)
+            {
+                // Never reuse partially decoded permissions or provision a
+                // server when a previously offline installation is damaged.
+                cfg=new DesktopConfig {DeviceId=Pairing.Digits(9),backUpOriginal=true};
+                cfg.LoadNotice=cfg.Save(baseDir)
+                    ?"原设置损坏，已在同目录备份并生成新设备码。请检查网络和权限"
+                    :"设置损坏，原文件已保留。当前使用临时设备码";
+                return cfg;
+            }
+        }
+
+        void ReadSettings(Dictionary<string,object> data,int version)
+        {
+            Theme=JsonHelper.Str(data,"theme","pearl");
+            PinOff=JsonHelper.Bool(data,"pinOff",false);
+            MinimizeToTray=JsonHelper.Bool(data,"minimizeToTray",true);
+            CloseToTray=JsonHelper.Bool(data,"closeToTray",true);
+            CertPin=JsonHelper.Str(data,"certPin","");
+            AllowControl=version>=2 && JsonHelper.Bool(data,"allowControl",false);
+            AllowFiles=version>=2 && JsonHelper.Bool(data,"allowFiles",false);
+            AllowRelay=version>=2 && JsonHelper.Bool(data,"allowRelay",false);
+            PreferRelay=JsonHelper.Bool(data,"preferRelay",false);
+            AutoCheckUpdate=version>=2 && JsonHelper.Bool(data,"autoCheckUpdate",false);
+            ReadList(data,"wolDevices",WolDevices);
+            ReadList(data,"recentPeers",RecentPeers);
+
+            string url=JsonHelper.Str(data,"customWsUrl","");
+            if (!SignalSocket.ValidUrl(url) || (version<2 && url.StartsWith("ws://",StringComparison.OrdinalIgnoreCase)))
+            {
+                if(version<2) TryLoadServerProfile();
+                return;
+            }
+            string token=JsonHelper.Str(data,"protectedToken","");
+            if (token.Length>0)
+            {
+                try
+                {
+                    byte[] bytes=ProtectedData.Unprotect(Convert.FromBase64String(token),null,DataProtectionScope.CurrentUser);
+                    try {CustomToken=Encoding.UTF8.GetString(bytes);}
+                    finally {Array.Clear(bytes,0,bytes.Length);}
+                }
+                catch (Exception)
+                {
+                    backUpOriginal=true;
+                    LoadNotice="当前账户无法读取令牌，暂用局域网。请重新填写服务器和令牌";
+                    return;
                 }
             }
-            catch { }
+            CustomWsUrl=url;
+        }
 
-            if (useProfile) cfg.TryLoadServerProfile();
-            if (!Pairing.IsId(cfg.DeviceId))
+        static void ReadList(Dictionary<string,object> data,string key,List<Dictionary<string,object>> target)
+        {
+            object value;
+            if(!data.TryGetValue(key,out value) || !(value is IList)) return;
+            foreach(object item in (IList)value)
             {
-                cfg.DeviceId = Pairing.Digits(9);
-                cfg.Save(baseDir);
+                var entry=item as Dictionary<string,object>;
+                if(entry!=null) target.Add(entry);
             }
-            return cfg;
         }
 
         // Optional per-user provisioning for fresh installs. A deliberately
@@ -136,6 +170,7 @@ namespace WaterTubeDesktop
 
         public bool Save(string baseDir)
         {
+            if(readOnly) return false;
             try
             {
                 var d = new Dictionary<string, object>
@@ -162,8 +197,13 @@ namespace WaterTubeDesktop
                 try
                 {
                     File.WriteAllText(temp,JsonHelper.Serialize(d),Encoding.UTF8);
-                    if(File.Exists(destination)) File.Replace(temp,destination,null);
+                    if(File.Exists(destination))
+                    {
+                        string backup=backUpOriginal?destination+"."+Guid.NewGuid().ToString("N")+".bak":null;
+                        File.Replace(temp,destination,backup);
+                    }
                     else File.Move(temp,destination);
+                    backUpOriginal=false;
                     return true;
                 }
                 finally { if (File.Exists(temp)) File.Delete(temp); }

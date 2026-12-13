@@ -18,7 +18,7 @@ namespace WaterTubeDesktop
         bool IsOpen { get; }
         bool CanSendFrame { get; }
         bool TrySend(Packet packet);
-        bool TrySendFrame(byte[] jpeg,int width,int height,string sessionId);
+        bool TrySendFrame(byte[] jpeg,int width,int height,string sessionId,int revision=0);
         void HandleSignal(Packet payload);
     }
 
@@ -46,31 +46,49 @@ namespace WaterTubeDesktop
             return IsControl(Field(packet, "type")) ? packet : null;
         }
 
-        // LE16 width, LE16 height, byte UTF-8 session ID length, session ID, JPEG.
-        internal static byte[] Frame(byte[] jpeg, int width, int height, string sessionId, int prefix = 0)
+        // LE16 dimensions, byte ID length, UTF-8 session ID, optional WTM1 + LE32, JPEG.
+        // Send the extra 8 bytes only when the controller requested a display
+        // revision. Pre-1.3.3 peers and single-screen sessions keep their wire format.
+        internal static byte[] Frame(byte[] jpeg, int width, int height, string sessionId, int prefix = 0, int revision = 0)
         {
             if (String.IsNullOrEmpty(sessionId) || jpeg == null || jpeg.Length == 0 ||
                 width < 1 || width > 65535 || height < 1 || height > 65535) return null;
             byte[] id = Encoding.UTF8.GetBytes(sessionId);
-            if (id.Length > 128 || jpeg.Length > MaxFrame - 5 - id.Length) return null;
+            int tag = revision > 0 ? 8 : 0;
+            if (id.Length > 128 || jpeg.Length > MaxFrame - 5 - id.Length - tag) return null;
             // Reserve the TCP envelope in the same allocation for a single TLS write.
-            byte[] bytes = new byte[prefix + 5 + id.Length + jpeg.Length];
+            byte[] bytes = new byte[prefix + 5 + id.Length + tag + jpeg.Length];
             bytes[prefix] = (byte)width; bytes[prefix + 1] = (byte)(width >> 8);
             bytes[prefix + 2] = (byte)height; bytes[prefix + 3] = (byte)(height >> 8);
             bytes[prefix + 4] = (byte)id.Length;
             Buffer.BlockCopy(id, 0, bytes, prefix + 5, id.Length);
-            Buffer.BlockCopy(jpeg, 0, bytes, prefix + 5 + id.Length, jpeg.Length);
+            int offset = prefix + 5 + id.Length;
+            if (tag > 0)
+            {
+                bytes[offset] = (byte)'W'; bytes[offset+1] = (byte)'T';
+                bytes[offset+2] = (byte)'M'; bytes[offset+3] = (byte)'1';
+                for (int i=0; i<4; i++) bytes[offset+4+i] = (byte)(revision >> (8*i));
+            }
+            Buffer.BlockCopy(jpeg, 0, bytes, offset + tag, jpeg.Length);
             return bytes;
         }
 
         internal static Packet DecodeFrame(byte[] data)
         {
             if (data.Length <= 5 || data[4] < 1 || data[4] > 128 || 5 + data[4] >= data.Length) return null;
-            int offset = 5 + data[4];
+            int offset = 5 + data[4], revision = 0;
+            if (data.Length >= offset + 4 && data[offset]=='W' && data[offset+1]=='T' &&
+                data[offset+2]=='M' && data[offset+3]=='1')
+            {
+                if (data.Length <= offset + 8) return null;
+                revision = BitConverter.ToInt32(data, offset+4);
+                if (revision <= 0) return null;
+                offset += 8;
+            }
             byte[] jpeg = new byte[data.Length - offset];
             Buffer.BlockCopy(data, offset, jpeg, 0, jpeg.Length);
             var payload = new Packet {
-                { "w", data[0] | (data[1] << 8) }, { "h", data[2] | (data[3] << 8) }, { "jpegBytes", jpeg }
+                { "w", data[0] | (data[1] << 8) }, { "h", data[2] | (data[3] << 8) }, { "jpegBytes", jpeg }, { "revision", revision }
             };
             return new Packet {
                 { "type", "native-frame" }, { "sessionId", Encoding.UTF8.GetString(data, 5, data[4]) },
@@ -397,13 +415,13 @@ namespace WaterTubeDesktop
 
         // A single zero byte acknowledges a consumed frame.
         // Keep at most two images in flight even when the SCTP socket buffers are empty.
-        public bool TrySendFrame(byte[] jpeg, int width, int height, string sessionId)
+        public bool TrySendFrame(byte[] jpeg, int width, int height, string sessionId, int revision=0)
         {
             lock (_sendLock)
             {
                 if (!IsOpen) return false;
                 if (!FrameWindowAvailable()) return true;
-                byte[] bytes = SessionWire.Frame(jpeg, width, height, sessionId);
+                byte[] bytes = SessionWire.Frame(jpeg, width, height, sessionId, 0, revision);
                 if (bytes == null) return false;
                 if (!SendImage(bytes)) return false;
                 ++_inFlight;

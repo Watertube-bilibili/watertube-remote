@@ -10,15 +10,51 @@ namespace WaterTubeDesktop
     {
         string _routeName="协商中", _qualityName="native";
         int _targetFps=60;
-        Point _pan, _panStart, _startOffset;
+        Point _pan, _panStart;
         bool _panning;
 
         void ChangeScreen(int index)
         {
             if (index<0 || index>=Math.Max(1,_monitors.Count)) return;
-            _monitorIdx=index;
+            if(index!=_monitorIdx)
+            {
+                ReleaseViewerInput();
+                _monitorIdx=index;
+                if (SupportsMonitorRevision) displayRevision=displayRevision==Int32.MaxValue?1:displayRevision+1;
+                // Prevent input over an old monitor while waiting for a fresh image.
+                if(!_isDemo) lock(_frameLock)
+                {
+                    if(_currentFrame!=null) _currentFrame.Dispose();
+                    _currentFrame=null;
+                }
+            }
             ZoomAt(1,Point.Empty);
-            if (!_isDemo) _main.SendSessionInput(_sessionId,new Packet {{"type","monitor"},{"monitor",index}});
+            if (!_isDemo)
+            {
+                var message=new Packet {{"type","monitor"},{"monitor",index}};
+                if (displayRevision>0) message["revision"]=displayRevision;
+                _main.SendSessionInput(_sessionId,message);
+            }
+        }
+
+        void ClampPan()
+        {
+            if(_currentFrame==null || ClientSize.Width<=0 || ClientSize.Height<=0) return;
+            var rect=GetDrawRect(_currentFrame.Width,_currentFrame.Height);
+            _pan=new Point(rect.Left-(ClientSize.Width-rect.Width)/2,
+                           rect.Top-(ClientSize.Height-rect.Height)/2);
+        }
+
+        void PanTo(Point location)
+        {
+            lock(_frameLock)
+            {
+                _pan.Offset(location.X-_panStart.X,location.Y-_panStart.Y);
+                _panStart=location;
+                // Store the clamped position too, so reversing at an edge is immediate.
+                ClampPan();
+            }
+            Invalidate();
         }
 
         void ZoomAt(float requested, Point anchor)
@@ -27,7 +63,7 @@ namespace WaterTubeDesktop
             {
                 if (requested<=1 || _currentFrame==null)
                 {
-                    _zoom=1; _pan=Point.Empty;
+                    _zoom=1; _pan=Point.Empty; _panning=false;
                 }
                 else
                 {
@@ -39,6 +75,7 @@ namespace WaterTubeDesktop
                         int x=anchor.X-(int)((anchor.X-prior.X)*(double)current.Width/prior.Width);
                         int y=anchor.Y-(int)((anchor.Y-prior.Y)*(double)current.Height/prior.Height);
                         _pan=new Point(x-(ClientSize.Width-current.Width)/2,y-(ClientSize.Height-current.Height)/2);
+                        ClampPan();
                     }
                 }
             }

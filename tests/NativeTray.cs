@@ -78,11 +78,10 @@ namespace WaterTubeDesktop
                 Require(!form.trayStopSharing.Enabled && !form.trayDisconnect.Enabled &&
                     form.tray.Text.Contains("共享已关闭"),"Tray idle state");
                 SimulateOpen(form);
-                form.pendingId="123456789";
-                form.pendingPin="654321";
+                var pendingCall=form.pending=new ConnectionRequest("123456789","654321");
                 form.RefreshState();
                 form.trayDisconnect.PerformClick();
-                Require(!form.Busy && form.pendingPin=="","Cancel via tray did not clear pending PIN");
+                Require(!form.Busy && pendingCall.Pin=="","Cancel via tray did not clear pending PIN");
                 form.sharing=true;
                 form.active=new Session {Host=true, Asked=true};
                 form.RefreshState();

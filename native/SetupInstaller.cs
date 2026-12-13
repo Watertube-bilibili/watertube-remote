@@ -371,50 +371,116 @@ namespace WaterTubeSetup
             return bytes;
         }
 
-        static void WritePayloadFile(string path, Stream source, bool upgrade)
+        sealed class PayloadFile
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            string pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            internal readonly string Destination, Pending, Backup;
+            internal readonly ZipArchiveEntry Entry;
+            internal bool Installed;
+
+            internal PayloadFile(string destination, ZipArchiveEntry entry, bool upgrade)
+            {
+                Destination = destination;
+                Entry = entry;
+                if (Directory.Exists(destination))
+                    throw new IOException("目标文件与已有目录重名：" + destination);
+                string prefix = destination + "." + Guid.NewGuid().ToString("N");
+                Pending = prefix + ".tmp";
+                if (!File.Exists(destination)) return;
+                if (!upgrade) throw new IOException("目标文件已存在，请选择独立的空文件夹。");
+                EnsureClosed(destination);
+                Backup = prefix + ".bak";
+            }
+        }
+
+        static void DeleteTemporary(string path)
+        {
+            try { File.Delete(path); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        static void WritePayload(List<PayloadFile> files)
+        {
+            bool complete = false;
             try
             {
-                using (var file = new FileStream(pending, FileMode.CreateNew, FileAccess.Write)) source.CopyTo(file);
-                if (upgrade && File.Exists(path)) File.Replace(pending, path, null);
-                else File.Move(pending, path);
+                // Finish all decompression and writes before touching any installed file.
+                foreach (var file in files)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(file.Destination));
+                    using (var source = file.Entry == null ? Resource("Uninstall.exe") : file.Entry.Open())
+                    using (var output = new FileStream(file.Pending, FileMode.CreateNew, FileAccess.Write))
+                        source.CopyTo(output);
+                }
+                foreach (var file in files)
+                {
+                    if (file.Backup != null) File.Replace(file.Pending, file.Destination, file.Backup);
+                    else File.Move(file.Pending, file.Destination);
+                    file.Installed = true;
+                }
+                complete = true;
+            }
+            catch (Exception error)
+            {
+                // A file may have been opened since the initial checks.
+                string failed = null;
+                for (int i = files.Count - 1; i >= 0; i--)
+                {
+                    var file = files[i];
+                    try
+                    {
+                        if (file.Backup != null && (file.Installed || File.Exists(file.Backup)))
+                        {
+                            if (File.Exists(file.Destination)) File.Replace(file.Backup, file.Destination, null);
+                            else File.Move(file.Backup, file.Destination);
+                        }
+                        else if (file.Installed && file.Backup == null) File.Delete(file.Destination);
+                    }
+                    catch (Exception) { failed = file.Backup ?? file.Destination; }
+                }
+                if (failed != null)
+                    throw new IOException("安装失败，无法完全恢复原文件，请检查：" + failed, error);
+                throw;
             }
             finally
             {
-                if (File.Exists(pending)) File.Delete(pending);
+                foreach (var file in files)
+                {
+                    DeleteTemporary(file.Pending);
+                    if (complete && file.Backup != null) DeleteTemporary(file.Backup);
+                }
             }
+        }
+
+        static bool InstallFiles(string root, bool extractOnly)
+        {
+            string exe = PayloadPath(root, "WaterTubeRemote.exe");
+            string uninstaller = PayloadPath(root, "Uninstall.exe");
+            bool upgrade = !extractOnly && File.Exists(exe);
+            if (!upgrade && !extractOnly && File.Exists(uninstaller))
+                throw new IOException("目标目录已有其他卸载程序，请选择独立的空文件夹。");
+            using (var zip = new ZipArchive(Resource("Payload.zip"), ZipArchiveMode.Read))
+            {
+                var files = new List<PayloadFile>();
+                foreach (var entry in zip.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name)) continue;
+                    files.Add(new PayloadFile(PayloadPath(root, entry.FullName), entry, upgrade));
+                }
+                if (!extractOnly) files.Add(new PayloadFile(uninstaller, null, upgrade));
+                WritePayload(files);
+            }
+            return upgrade;
         }
 
         public static string PerformInstall(string directory, bool desktop, bool start, bool extractOnly)
         {
             string root = NormalizeRoot(directory);
-            string exe = PayloadPath(root, "WaterTubeRemote.exe");
-            string uninstaller = PayloadPath(root, "Uninstall.exe");
-            bool upgrade = !extractOnly && File.Exists(exe);
-            if (upgrade) EnsureClosed(exe);
-            if (!upgrade && !extractOnly && File.Exists(uninstaller))
-                throw new IOException("目标目录已有其他卸载程序，请选择独立的空文件夹。");
-            Directory.CreateDirectory(root);
-            using (var zip = new ZipArchive(Resource("Payload.zip"), ZipArchiveMode.Read))
-            {
-                foreach (var entry in zip.Entries)
-                {
-                    if (string.IsNullOrEmpty(entry.Name)) continue;
-                    string dest = PayloadPath(root, entry.FullName);
-                    if (!upgrade && File.Exists(dest)) throw new IOException("目标文件已存在，请选择独立的空文件夹。");
-                }
-                foreach (var entry in zip.Entries)
-                {
-                    if (string.IsNullOrEmpty(entry.Name)) continue;
-                    using (var stream = entry.Open())
-                        WritePayloadFile(PayloadPath(root, entry.FullName), stream, upgrade);
-                }
-            }
+            bool upgrade = InstallFiles(root, extractOnly);
             if (extractOnly) return root;
 
-            using (var source = Resource("Uninstall.exe")) WritePayloadFile(uninstaller, source, upgrade);
+            string exe = Path.Combine(root, "WaterTubeRemote.exe");
+            string uninstaller = Path.Combine(root, "Uninstall.exe");
             if (desktop) Shortcut(DesktopLink, exe, false);
             if (start) Shortcut(StartLink, exe, false);
 
@@ -441,16 +507,23 @@ namespace WaterTubeSetup
             return root;
         }
 
-        internal static void EnsureClosed(string exe)
+        internal static void EnsureClosed(string path)
         {
-            try { using (File.Open(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
-            catch (IOException) { throw new IOException("请右键单击任务栏右下角的水管远控图标，选择「退出水管远控」后重试。"); }
+            try { using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } }
+            catch (IOException)
+            {
+                throw new IOException("无法访问 " + path + "。请右键单击任务栏右下角的水管远控图标，选择「退出水管远控」，并关闭其他占用该文件的程序后重试。");
+            }
         }
 
-        internal static readonly string DesktopLink = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "WaterTube Remote.lnk");
-        internal static readonly string StartLink = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.Programs), "WaterTube Remote", "WaterTube Remote.lnk");
+        internal static string DesktopLink
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "WaterTube Remote.lnk"); }
+        }
+        internal static string StartLink
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "WaterTube Remote", "WaterTube Remote.lnk"); }
+        }
 
         internal static void Shortcut(string shortcutPath, string targetPath, bool remove)
         {

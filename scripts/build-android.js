@@ -101,7 +101,7 @@ function build() {
   fs.mkdirSync(path.join(dir, 'classes'));
   fs.mkdirSync(path.join(dir, 'dex'));
   run(aapt, ['compile', '--dir', 'res', '-o', 'res.zip']);
-  run(aapt, ['link', '-o', 'payload.apk', '-I', platform, '--manifest', 'AndroidManifest.xml', '-A', 'assets', 'res.zip']);
+  run(aapt, ['link', '-o', 'payload.apk', '-I', platform, '--manifest', 'AndroidManifest.xml', 'res.zip']);
   run(path.join(javaBin, 'javac' + exe), ['--release', '11', '-encoding', 'UTF-8', '-cp', platform, '-d', 'classes',
     path.join(android, 'java', 'com', 'watertube', 'remote', 'MainActivity.java')]);
   const classes = fs.readdirSync(path.join(dir, 'classes'), { recursive: true })
@@ -112,9 +112,16 @@ function build() {
     run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; " +
       "$apk=[IO.Compression.ZipFile]::Open((Resolve-Path 'payload.apk'), 'Update'); " +
-      "try { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apk, (Resolve-Path 'dex/classes.dex'), 'classes.dex') } finally { $apk.Dispose() }"]);
+      // Some Windows aapt2 builds write backslashes under assets/. Android
+      // AssetManager always looks up these ZIP members using forward slashes.
+      "try { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apk, (Resolve-Path 'dex/classes.dex'), 'classes.dex'); " +
+      "$base=(Resolve-Path '.').Path; foreach($file in Get-ChildItem -LiteralPath 'assets' -Recurse -File) { " +
+      "$entry=$file.FullName.Substring($base.Length+1).Replace('\\','/'); " +
+      "[void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apk,$file.FullName,$entry) } " +
+      "} finally { $apk.Dispose() }"]);
   } else {
     run('zip', ['-qj', 'payload.apk', 'dex/classes.dex']);
+    run('zip', ['-qr', 'payload.apk', 'assets']);
   }
   run(path.join(tools, 'zipalign' + exe), ['-f', '4', 'payload.apk', 'aligned.apk']);
   const key = signingKey();

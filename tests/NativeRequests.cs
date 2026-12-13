@@ -1,0 +1,125 @@
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Packet = System.Collections.Generic.Dictionary<string,object>;
+
+namespace WaterTubeDesktop
+{
+    partial class WaterTubeMainForm
+    {
+        static void VerifyConnectionRequests()
+        {
+            using(var caller=new WaterTubeMainForm(AppDomain.CurrentDomain.BaseDirectory,true))
+            {
+                try
+                {
+                    caller.CheckLateDial();
+                    caller.CheckServerResponses();
+                    caller.CheckTimeouts();
+                }
+                finally {caller.Close();}
+            }
+            Console.WriteLine("[requests] stale LAN callbacks, repeat dial, late receipts, login/pairing timeouts and registration passed");
+        }
+
+        void CheckLateDial()
+        {
+            const string id="123456710";
+            var old=pending=new ConnectionRequest(id,"111111"){Local=true};
+            var failure=new TaskCompletionSource<LanLink>();
+            DialLocal(old,"old",failure.Task);
+            Reject("cancel");
+            var current=pending=new ConnectionRequest(id,"222222"){Local=true};
+            failure.SetException(new IOException("late failure"));
+            Application.DoEvents();
+            Require(pending==current && current.Pin=="222222" && old.Pin=="" && !authenticated,
+                "A late failed dial cancelled a newer call to the same device");
+
+            var connection=new TaskCompletionSource<LanLink>();
+            DialLocal(current,"second",connection.Task);
+            Reject("cancel");
+            var third=pending=new ConnectionRequest(id,"333333"){Local=true};
+            var listener=new TcpListener(IPAddress.Loopback,0);
+            listener.Start();
+            try
+            {
+                using(var socket=new TcpClient())
+                {
+                    socket.Connect((IPEndPoint)listener.LocalEndpoint);
+                    using(var server=listener.AcceptTcpClient())
+                    {
+                        connection.SetResult(new LanLink(socket));
+                        Application.DoEvents();
+                        Require(pending==third && active==null && !socket.Connected,
+                            "Stale LAN success replaced the current request or leaked a socket");
+                    }
+                }
+            }
+            finally {listener.Stop();}
+            DropSocket("offline");
+            Require(pending==third,"Loss of unrelated signaling interrupted local discovery");
+            ClearPending();
+        }
+
+        void CheckServerResponses()
+        {
+            string id="123456711";
+            authenticated=true;
+            var first=pending=new ConnectionRequest(id,"444444");
+            QueueRequest(first);
+            Reject("cancel");
+            var retry=pending=new ConnectionRequest(id,"555555");
+            QueueRequest(retry);
+            HandleSignalMessage(new Packet{{"type","connect-rejected"},{"targetId","123456712"},{"reason","unrelated"}});
+            Require(pending==retry && awaitingReplies.Count==2,"Unknown rejection cancelled retry");
+            HandleSignalMessage(new Packet{{"type","connect-accepted"},{"targetId",id},{"sessionId","stale-session"},{"transport",Protocol}});
+            Require(active==null && pending==retry && first.Pin=="" && retry.Pin=="555555","Old acceptance stole a newer PIN");
+            HandleSignalMessage(new Packet{{"type","connect-rejected"},{"targetId",id},{"reason","new reply"}});
+            Require(!Busy && awaitingReplies.Count==0 && retry.Pin=="" && feedback.Text=="new reply","Matching reply ignored");
+            Claim("ABC123");
+            HandleSignalMessage(new Packet{{"type","relay-error"},{"error","invalid"}});
+            Require(!Busy && awaitingReplies.Count==0,"Bad handoff code left stale state");
+            nearby[id]=new Device{Id=id,Name="peer",Address=IPAddress.Loopback};
+            pending=new ConnectionRequest(id,"666666");
+            QueueRequest(pending);
+            DropSocket("offline");
+            Require(!Busy && awaitingReplies.Count==0,"Signaling loss ignored because LAN cache also had this ID");
+            nearby.Clear();
+
+            authenticated=sharing=true;
+            Register();
+            SetPinMode(2);
+            Require(hostUpdatePending,"PIN toggle during registration lost");
+            HandleSignalMessage(new Packet{{"type","host-registered"},{"deviceId","123456711"}});
+            Require(!registered,"Wrong device acknowledged registration");
+            HandleSignalMessage(new Packet{{"type","host-registered"},{"deviceId",cfg.DeviceId}});
+            Require(!hostUpdatePending && registered && OptionalPin,"Host settings not synchronized");
+            sharing=false;
+            DropSocket("offline");
+        }
+
+        void CheckTimeouts()
+        {
+            var now=DateTime.UtcNow;
+            socket=new SignalSocket();
+            authDeadline=now.AddSeconds(30);
+            MaintainConnections(now);
+            Require(socket!=null,"Fresh transport timed out early");
+            MaintainConnections(authDeadline);
+            Require(socket==null && networkState.Contains("超时"),"Silent authentication never timed out");
+            var call=pending=new ConnectionRequest("123456713","777777");
+            MaintainConnections(call.Deadline.AddSeconds(1));
+            Require(!Busy && call.Pin=="","Expired request retained password");
+            var manual=active=new Session {Host=true,Manual=true,Asked=true,Deadline=now.AddSeconds(-1)};
+            MaintainConnections(now);
+            Require(!Busy && manual.Closed && !manual.Approved,"Expired prompt not released");
+            var connected=active=new Session {Host=true,Manual=true,Approved=false};
+            DropSocket("offline");
+            Require(active==connected && !connected.Closed,"Manual pairing dropped on unrelated WSS loss");
+            End("",false);
+        }
+    }
+}

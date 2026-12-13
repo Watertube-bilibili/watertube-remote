@@ -1,23 +1,11 @@
 ﻿using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.IO;
-using System.Net;
-using System.Net.NetworkInformation;
-using System.Net.Security;
-using System.Net.Sockets;
-using System.Runtime.InteropServices;
-using System.Security.Authentication;
-using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
-using System.Web.Script.Serialization;
 using System.Windows.Forms;
-using Microsoft.Win32;
+using Packet=System.Collections.Generic.Dictionary<string,object>;
 
 namespace WaterTubeDesktop
 {
@@ -218,6 +206,14 @@ namespace WaterTubeDesktop
         }
         private readonly Label _relayBadgeLbl;
         private readonly GlassButton _qualityBtn, filesBtn;
+        public void ShowUpload(int percent)
+        {
+            string label=percent<0?"发文件":percent>=100?"等回执":"取消 "+percent+"%";
+            if(filesBtn.Text==label) return;
+            filesBtn.Text=label;
+            filesBtn.Invalidate();
+            _tip.SetToolTip(filesBtn,percent<0?"发送一个文件":percent>=100?"文件已提交，正在等待接收方确认":"点击取消当前文件传输");
+        }
         public void SetFilePermission(bool allow) {filesBtn.Enabled=allow; _tip.SetToolTip(filesBtn,allow?"发送一个文件":"对方未开放文件接收");}
         private readonly ToolTip _tip;
         private string[] _qualities = new[] { "unlimited", "native", "1080p", "720p", "540p" };
@@ -225,6 +221,10 @@ namespace WaterTubeDesktop
         private bool _dragging = false;
         private Point _dragStart;
         private Point _origLoc;
+        private readonly Rectangle[] _logicalBounds;
+        private readonly Font[] _designFonts, _scaledFonts;
+        private float _scale;
+        private const int DesignWidth=834, DesignHeight=48;
         protected override bool ShowWithoutActivation { get { return true; } }
 
         public FloatingHudForm(RemoteViewerForm viewer)
@@ -235,7 +235,8 @@ namespace WaterTubeDesktop
             ShowInTaskbar = false;
             TopMost = false;
             StartPosition = FormStartPosition.Manual;
-            Size = new Size(858, 48);
+            AutoScaleMode=AutoScaleMode.None;
+            Size = new Size(DesignWidth,DesignHeight);
             Opacity = 0.94;
             BackColor = Color.FromArgb(245, 249, 255);
 
@@ -254,7 +255,13 @@ namespace WaterTubeDesktop
                 Cursor = Cursors.SizeAll
             };
             _route.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) { _dragging = true; _dragStart = Cursor.Position; _origLoc = Location; } };
-            _route.MouseMove += (s, e) => { if (_dragging) Location = new Point(_origLoc.X + (Cursor.Position.X - _dragStart.X), _origLoc.Y + (Cursor.Position.Y - _dragStart.Y)); };
+            _route.MouseMove += (s,e) =>
+            {
+                if(!_dragging) return;
+                Point cursor=Cursor.Position;
+                Location=Constrain(new Point(_origLoc.X+cursor.X-_dragStart.X,_origLoc.Y+cursor.Y-_dragStart.Y),
+                                   Size,Screen.FromPoint(cursor).WorkingArea);
+            };
             _route.MouseUp += (s, e) => { _dragging = false; };
             _route.MouseCaptureChanged += (s, e) => { if (!_route.Capture) _dragging = false; };
             _tip.SetToolTip(_route, "按住拖动液态玻璃悬浮球");
@@ -325,18 +332,63 @@ namespace WaterTubeDesktop
             discBtn.Click += (s, e) => _viewer.Close();
 
             Controls.AddRange(new Control[] { _route, _relayBadgeLbl, _telemetryLbl, _qualityBtn, keyboard, relayBtn, ctrlBtn, filesBtn, fsBtn, discBtn });
-            IntPtr regionHandle=Win32Native.CreateRoundRectRgn(0,0,Width,Height,46,46);
-            if (regionHandle!=IntPtr.Zero)
+            _logicalBounds=new Rectangle[Controls.Count];
+            _designFonts=new Font[Controls.Count];
+            _scaledFonts=new Font[Controls.Count];
+            for(int i=0;i<Controls.Count;i++)
             {
-                try {Region=Region.FromHrgn(regionHandle);}
-                finally {Win32Native.DeleteObject(regionHandle);}
+                _logicalBounds[i]=Controls[i].Bounds;
+                _designFonts[i]=Controls[i].Font;
             }
+            Disposed+=(s,e)=>
+            {
+                foreach(var font in _designFonts) font.Dispose();
+                foreach(var font in _scaledFonts) if(font!=null) font.Dispose();
+            };
+            FitToDisplay(Screen.FromControl(viewer).WorkingArea.Width);
+        }
+
+        // Recompute from the design bounds rather than scaling the last result.
+        // Moving across displays must not accumulate rounding or font drift.
+        internal void FitToDisplay(int availableWidth)
+        {
+            // WinForms also limits top-level windows to the system's tracking width.
+            int limit=Math.Min(availableWidth,SystemInformation.MaxWindowTrackSize.Width);
+            float scale=Math.Min(Math.Max(1f,Ink.Scale),Math.Max(1,limit-12)/(float)DesignWidth);
+            if(scale==_scale) return;
+            _scale=scale;
+            SuspendLayout();
+            try
+            {
+                Size=new Size(Math.Max(1,(int)Math.Round(DesignWidth*scale)),Math.Max(1,(int)Math.Round(DesignHeight*scale)));
+                for(int i=0;i<Controls.Count;i++)
+                {
+                    Control child=Controls[i];
+                    var rect=_logicalBounds[i];
+                    child.Bounds=Rectangle.FromLTRB((int)Math.Round(rect.Left*scale),(int)Math.Round(rect.Top*scale),
+                        (int)Math.Round(rect.Right*scale),(int)Math.Round(rect.Bottom*scale));
+                    var font=_designFonts[i];
+                    var old=_scaledFonts[i];
+                    _scaledFonts[i]=new Font(font.FontFamily,Math.Max(1f,font.SizeInPoints*scale*96f/72f),font.Style,GraphicsUnit.Pixel);
+                    child.Font=_scaledFonts[i];
+                    if(old!=null) old.Dispose();
+                }
+                using(var path=GlassGfx.RoundRectPath(0,0,Width,Height,Height/2f))
+                    Region=new Region(path);
+            }
+            finally {ResumeLayout(false);}
+        }
+
+        internal static Point Constrain(Point desired,Size bar,Rectangle area)
+        {
+            return new Point(Math.Max(area.Left,Math.Min(desired.X,area.Right-bar.Width)),
+                             Math.Max(area.Top,Math.Min(desired.Y,area.Bottom-bar.Height)));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             // Transparent children paint this background too. Keep it stable on hover.
-            GlassGfx.PaintGlassSurface(e.Graphics, new RectangleF(0f, 0f, Width - 1f, Height - 1f), 23f, false, 0, false, 1);
+            GlassGfx.PaintGlassSurface(e.Graphics, new RectangleF(0f, 0f, Width - 1f, Height - 1f), Height/2f, false, 0, false, 1);
         }
 
         public void UpdateStats(string statsText, int hopCount)
@@ -370,7 +422,9 @@ namespace WaterTubeDesktop
         private bool _forceViewOnly;
         private bool _fullscreen = false;
         private bool _changingFullscreen;
-        private Keys _fullscreenShortcut;
+        private readonly HashSet<Keys> _localShortcuts=new HashSet<Keys>();
+        private readonly string _baseTitle;
+        private MouseButtons _heldButtons;
         private FormWindowState _prevState = FormWindowState.Normal;
         private Rectangle _prevBounds;
         private int _monitorIdx = 0;
@@ -388,18 +442,22 @@ namespace WaterTubeDesktop
             _main = main;
             _sessionId = sessionId;
             _isDemo = isDemo;
+            _viewOnly=_forceViewOnly=!isDemo;
             _monitors = monitors ?? new List<Dictionary<string, object>>();
             _relayChain = relayChain ?? new List<Dictionary<string, object>>();
 
-            Text = "WaterTube Remote — " + hostTitle + (_isDemo ? " (悬浮球与接力演练)" : "");
-            Size = new Size(1240, 760);
+            _baseTitle="WaterTube Remote — " + hostTitle + (_isDemo ? " (悬浮球与接力演练)" : "");
+            Text=_baseTitle;
+            var area=Screen.FromControl(main).WorkingArea;
+            Size=new Size(Math.Min(1240,area.Width),Math.Min(760,area.Height));
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(6, 10, 20);
             DoubleBuffered = true;
-            AllowDrop = true;
+            AllowDrop = false;
             KeyPreview = true;
 
             _hud = new FloatingHudForm(this);
+            _hud.SetFilePermission(false);
             if (_isDemo) _hud.SetRoute("预览");
             _statsTimer = new System.Windows.Forms.Timer { Interval = 1000 };
             _statsTimer.Tick += (s, e) =>
@@ -432,7 +490,7 @@ namespace WaterTubeDesktop
                 _hud.Show(this);
             };
             LocationChanged += (s, e) => PositionHud();
-            Resize += (s, e) => { PositionHud(); Invalidate(); };
+            Resize += (s, e) => { lock(_frameLock) ClampPan(); PositionHud(); Invalidate(); };
             Disposed += (s, e) =>
             {
                 _statsTimer.Dispose();
@@ -442,91 +500,72 @@ namespace WaterTubeDesktop
                 if (!_isDemo) _main.NotifyViewerClosed(_sessionId);
             };
 
-            Deactivate += (s, e) => { _fullscreenShortcut=Keys.None; _panning=false; if (!_isDemo) _main.SendSessionInput(_sessionId, new Dictionary<string, object>{{"type","releaseAll"}}); };
-            MouseMove += (s, e) =>
+            Deactivate += (s,e) => { _localShortcuts.Clear(); ReleaseViewerInput(); };
+            MouseCaptureChanged += (s,e) =>
             {
-                if(_panning)
-                {
-                    _pan=new Point(_startOffset.X+e.X-_panStart.X,_startOffset.Y+e.Y-_panStart.Y);
-                    Invalidate();return;
-                }
-                if (_viewOnly || _isDemo || _currentFrame==null) return;
-                if ((DateTime.UtcNow - _lastMoveSent).TotalMilliseconds < 15) return;
-                _lastMoveSent = DateTime.UtcNow;
-                PointF pt = ToNormalized(e.Location);
-                _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "move" }, { "x", pt.X }, { "y", pt.Y }, { "monitor", _monitorIdx } });
+                if (Capture) return;
+                _panning=false;
+                if (_heldButtons!=MouseButtons.None) ReleaseViewerInput();
             };
-            MouseDown += (s, e) =>
+            MouseMove += (s,e) =>
             {
-                if (e.Button==MouseButtons.Middle && _zoom>1)
-                {
-                    _panning=true;_panStart=e.Location;_startOffset=_pan;Capture=true;return;
-                }
-                if (_viewOnly || _isDemo || _currentFrame==null) return;
-                PointF pt = ToNormalized(e.Location);
-                string btn = e.Button == MouseButtons.Right ? "right" : (e.Button == MouseButtons.Middle ? "middle" : "left");
-                _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "mouse" }, { "button", btn }, { "action", "down" }, { "x", pt.X }, { "y", pt.Y }, { "monitor", _monitorIdx } });
+                if (_panning) { PanTo(e.Location); return; }
+                if (_viewOnly || _isDemo || (DateTime.UtcNow-_lastMoveSent).TotalMilliseconds<15) return;
+                PointF pt;
+                if (!TryMapPointer(e.Location,_heldButtons!=MouseButtons.None,out pt)) return;
+                _lastMoveSent=DateTime.UtcNow;
+                _main.SendSessionInput(_sessionId,new Packet{{"type","move"},{"x",pt.X},{"y",pt.Y},{"monitor",_monitorIdx}});
             };
-            MouseUp += (s, e) =>
+            MouseDown += (s,e) => PointerButton(e,true);
+            MouseUp += (s,e) => PointerButton(e,false);
+            MouseWheel += (s,e) =>
             {
-                if (_panning && e.Button==MouseButtons.Middle) {_panning=false;Capture=false;return;}
-                if (_viewOnly || _isDemo || _currentFrame==null) return;
-                PointF pt = ToNormalized(e.Location);
-                string btn = e.Button == MouseButtons.Right ? "right" : (e.Button == MouseButtons.Middle ? "middle" : "left");
-                _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "mouse" }, { "button", btn }, { "action", "up" }, { "x", pt.X }, { "y", pt.Y }, { "monitor", _monitorIdx } });
-            };
-            MouseWheel += (s, e) =>
-            {
+                if (e.Delta==0) return;
                 if ((ModifierKeys & Keys.Control) != 0)
                 {
                     ZoomAt(_zoom+(e.Delta>0?0.2f:-0.2f),e.Location);
                     return;
                 }
-                if (!_viewOnly && !_isDemo)
-                {
-                    _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "wheel" }, { "dx", 0 }, { "dy", e.Delta } });
-                }
+                PointF point;
+                if (!_viewOnly && !_isDemo && TryMapPointer(e.Location,false,out point))
+                    _main.SendSessionInput(_sessionId,new Packet{{"type","wheel"},{"dx",0},{"dy",e.Delta}});
             };
-            KeyDown += (s, e) =>
+            KeyDown += (s,e) =>
             {
-                if(e.Control && e.Shift && e.KeyCode==Keys.K) {_main.OpenConsole();e.SuppressKeyPress=true;return;}
-                if (e.KeyCode == Keys.F11 || (e.Control && e.Shift && e.KeyCode == Keys.F) ||
-                    (_fullscreenShortcut != Keys.None && e.KeyCode == _fullscreenShortcut))
+                // Keep a local shortcut local until key-up, including auto-repeat
+                // after the user lets go of its modifiers.
+                if (_localShortcuts.Contains(e.KeyCode)) {e.Handled=true;return;}
+                bool chord=e.Control && e.Shift;
+                if (e.KeyCode==Keys.F11 || (chord && (e.KeyCode==Keys.F || e.KeyCode==Keys.V || e.KeyCode==Keys.K)))
                 {
-                    if (_fullscreenShortcut == Keys.None)
-                    {
-                        _fullscreenShortcut = e.KeyCode;
-                        ToggleFullscreen();
-                    }
-                    e.Handled = true;
-                    return;
-                }
-                if (e.Control && e.Shift && e.KeyCode == Keys.V) { ToggleViewOnly(); e.Handled = true; return; }
-                if (!_viewOnly && !_isDemo)
-                {
-                    _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "key" }, { "vk", (int)e.KeyCode }, { "action", "down" } });
-                    e.Handled = true;
-                }
-            };
-            KeyUp += (s, e) =>
-            {
-                if (e.KeyCode == _fullscreenShortcut || e.KeyCode == Keys.F11)
-                {
-                    if (e.KeyCode == _fullscreenShortcut) _fullscreenShortcut = Keys.None;
-                    e.Handled = true;
+                    _localShortcuts.Add(e.KeyCode);
+                    e.Handled=true;
+                    if(e.KeyCode==Keys.V) ToggleViewOnly();
+                    else if(e.KeyCode==Keys.K) _main.OpenConsole();
+                    else ToggleFullscreen();
                     return;
                 }
                 if (!_viewOnly && !_isDemo)
                 {
-                    _main.SendSessionInput(_sessionId, new Dictionary<string, object> { { "type", "key" }, { "vk", (int)e.KeyCode }, { "action", "up" } });
-                    e.Handled = true;
+                    _main.SendSessionInput(_sessionId,new Packet{{"type","key"},{"vk",(int)e.KeyCode},{"action","down"}});
+                    e.Handled=true;
                 }
             };
-            DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+            KeyUp += (s,e) =>
+            {
+                if (_localShortcuts.Remove(e.KeyCode) || e.KeyCode==Keys.F11) {e.Handled=true;return;}
+                if (!_viewOnly && !_isDemo)
+                {
+                    _main.SendSessionInput(_sessionId,new Packet{{"type","key"},{"vk",(int)e.KeyCode},{"action","up"}});
+                    e.Handled=true;
+                }
+            };
+            DragEnter += (s,e) => { if (AllowDrop && !_isDemo && e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect=DragDropEffects.Copy; };
             DragDrop += (s, e) =>
             {
+                if(!AllowDrop || _isDemo) return;
                 var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (files != null && files.Length > 0 && !_isDemo) _main.SendFileOverSession(_sessionId, files[0]);
+                if (files != null && files.Length > 0) _main.SendFileOverSession(_sessionId, files[0]);
             };
         }
 
@@ -565,8 +604,12 @@ namespace WaterTubeDesktop
         {
             if (!_changingFullscreen && WindowState != FormWindowState.Minimized && _hud != null && !_hud.IsDisposed)
             {
-                int topY = _fullscreen ? (Location.Y + 14) : (Location.Y + 38);
-                _hud.Location = new Point(Location.X + Math.Max(10, (Width - _hud.Width) / 2), topY);
+                var screen=Screen.FromControl(this);
+                Rectangle area=_fullscreen ? screen.Bounds : screen.WorkingArea;
+                _hud.FitToDisplay(area.Width);
+                int topY=Location.Y+(_fullscreen?14:Height-ClientSize.Height+8);
+                var desired=new Point(Location.X+(Width-_hud.Width)/2,topY);
+                _hud.Location=FloatingHudForm.Constrain(desired,_hud.Size,area);
             }
         }
 
@@ -577,20 +620,41 @@ namespace WaterTubeDesktop
         }
 
         public void SetFilePermission(bool allow) { AllowDrop=allow;_hud.SetFilePermission(allow); }
-        public void SetViewOnly(bool value) { _forceViewOnly=_viewOnly=value; if (value) Text += "  ·  仅查看"; }
+        public void SetViewOnly(bool value)
+        {
+            _forceViewOnly=value;
+            ApplyViewOnly(value);
+        }
+
+        private void ReleaseViewerInput()
+        {
+            _panning=false;
+            _heldButtons=MouseButtons.None;
+            if(!_isDemo && !_viewOnly)
+                _main.SendSessionInput(_sessionId,new Packet{{"type","releaseAll"}});
+        }
+
+        private void ApplyViewOnly(bool value)
+        {
+            if(value && !_viewOnly) ReleaseViewerInput();
+            _viewOnly=value;
+            Text=_baseTitle+(_viewOnly?"  ·  仅查看":"");
+        }
+
         private void ToggleViewOnly()
         {
-            if (_forceViewOnly) return;
-            _viewOnly = !_viewOnly;
-            if (_viewOnly && !_isDemo) _main.SendSessionInput(_sessionId,new Dictionary<string,object>{{"type","releaseAll"}});
+            if (!_forceViewOnly) ApplyViewOnly(!_viewOnly);
         }
 
 #if TEST_CAPTURE
         internal int TestFrameWidth, TestFrameHeight, TestFrameCount;
 #endif
-        public void PushFrame(byte[] jpegBytes)
+        internal bool SupportsMonitorRevision;
+        int displayRevision;
+
+        public void PushFrame(byte[] jpegBytes,int revision=0)
         {
-            if (IsDisposed || jpegBytes == null || jpegBytes.Length == 0) return;
+            if (IsDisposed || revision!=displayRevision || jpegBytes == null || jpegBytes.Length == 0) return;
             _bytesThisSec += jpegBytes.Length;
             _framesThisSec++;
             using (var ms = new MemoryStream(jpegBytes))
@@ -608,8 +672,10 @@ namespace WaterTubeDesktop
 #endif
                 lock (_frameLock)
                 {
+                    bool sizeChanged=_currentFrame==null || _currentFrame.Size!=bmp.Size;
                     if (_currentFrame != null) _currentFrame.Dispose();
                     _currentFrame = bmp;
+                    if(sizeChanged) ClampPan();
                 }
             }
             Invalidate();
@@ -650,23 +716,62 @@ namespace WaterTubeDesktop
 
         private Rectangle GetDrawRect(int imgW, int imgH)
         {
-            float scale = Math.Min((float)ClientSize.Width / Math.Max(1, imgW), (float)ClientSize.Height / Math.Max(1, imgH)) * _zoom;
-            int w = (int)(imgW * scale), h = (int)(imgH * scale);
-            int dx=Math.Max(0,(w-ClientSize.Width)/2),dy=Math.Max(0,(h-ClientSize.Height)/2);
-            return new Rectangle((ClientSize.Width-w)/2+Math.Max(-dx,Math.Min(dx,_pan.X)),
-                (ClientSize.Height-h)/2+Math.Max(-dy,Math.Min(dy,_pan.Y)),w,h);
+            if(ClientSize.Width<=0 || ClientSize.Height<=0 || imgW<=0 || imgH<=0) return Rectangle.Empty;
+            double scale=Math.Min((double)ClientSize.Width/imgW,(double)ClientSize.Height/imgH)*_zoom;
+            int w=Math.Max(1,(int)Math.Round(imgW*scale)), h=Math.Max(1,(int)Math.Round(imgH*scale));
+            return new Rectangle(DrawOrigin(ClientSize.Width-w,_pan.X),DrawOrigin(ClientSize.Height-h,_pan.Y),w,h);
         }
 
-        private PointF ToNormalized(Point p)
+        private static int DrawOrigin(int spare,int pan)
         {
+            return spare>=0 ? spare/2 : Math.Max(spare,Math.Min(0,spare/2+pan));
+        }
+
+        private bool TryMapPointer(Point p,bool clampDrag,out PointF point)
+        {
+            point=PointF.Empty;
             lock (_frameLock)
             {
-                if (_currentFrame == null) return new PointF(0.5f, 0.5f);
-                Rectangle r = GetDrawRect(_currentFrame.Width, _currentFrame.Height);
-                float nx = Math.Max(0f, Math.Min(1f, (p.X - r.X) / (float)Math.Max(1, r.Width)));
-                float ny = Math.Max(0f, Math.Min(1f, (p.Y - r.Y) / (float)Math.Max(1, r.Height)));
-                return new PointF(nx, ny);
+                if (_currentFrame==null) return false;
+                Rectangle r=GetDrawRect(_currentFrame.Width,_currentFrame.Height);
+                // A press on a letterbox must never hit the nearest desktop edge.
+                // A drag already in progress still needs its matching release.
+                if(r.IsEmpty || (!clampDrag && !r.Contains(p))) return false;
+                point.X=Math.Max(0f,Math.Min(1f,(p.X-r.X)/(float)Math.Max(1,r.Width-1)));
+                point.Y=Math.Max(0f,Math.Min(1f,(p.Y-r.Y)/(float)Math.Max(1,r.Height-1)));
+                return true;
             }
+        }
+
+        private void PointerButton(MouseEventArgs e,bool down)
+        {
+            if(e.Button==MouseButtons.Middle && (_panning || (down && _zoom>1)))
+            {
+                _panning=down;
+                _panStart=e.Location;
+                return;
+            }
+            if(_viewOnly || _isDemo || (_panning && down)) return;
+            string button;
+            switch(e.Button)
+            {
+                case MouseButtons.Left: button="left"; break;
+                case MouseButtons.Right: button="right"; break;
+                case MouseButtons.Middle: button="middle"; break;
+                default: return;
+            }
+            if(!down && (_heldButtons & e.Button)==0) return;
+            PointF pt;
+            if(!TryMapPointer(e.Location,!down,out pt))
+            {
+                if(!down) ReleaseViewerInput();
+                return;
+            }
+            if(down) _heldButtons|=e.Button;
+            else _heldButtons&=~e.Button;
+            _main.SendSessionInput(_sessionId,new Packet{
+                {"type","mouse"},{"button",button},{"action",down?"down":"up"},
+                {"x",pt.X},{"y",pt.Y},{"monitor",_monitorIdx}});
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -681,7 +786,8 @@ namespace WaterTubeDesktop
                     return;
                 }
                 e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                e.Graphics.DrawImage(_currentFrame, GetDrawRect(_currentFrame.Width, _currentFrame.Height));
+                var imageRect=GetDrawRect(_currentFrame.Width,_currentFrame.Height);
+                if(!imageRect.IsEmpty) e.Graphics.DrawImage(_currentFrame,imageRect);
             }
         }
 
@@ -731,9 +837,11 @@ namespace WaterTubeDesktop
             menu.Show(anchor, new Point(0, anchor.Height));
         }
 
+        internal void ShowUpload(int percent) {if(!IsDisposed) _hud.ShowUpload(percent);}
+
         public void OpenToolsWindow()
         {
-            if (_isDemo || !AllowDrop) return;
+            if (_isDemo || !AllowDrop || _main.HandleUploadClick(_sessionId)) return;
             using (var file = new OpenFileDialog())
                 if (file.ShowDialog(this) == DialogResult.OK) _main.SendFileOverSession(_sessionId, file.FileName);
         }

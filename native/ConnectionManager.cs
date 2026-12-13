@@ -20,7 +20,8 @@ namespace WaterTubeDesktop
             public ISessionTransport Peer;
             public string RelayTicket="";
             public bool UsingRelay, Manual, AcceptsFiles;
-            public volatile string OutgoingFile;
+            public volatile FileUpload OutgoingFile;
+            public Packet DeferredMonitor;
             public readonly List<Packet> Replies = new List<Packet>();
             public DateTime FallbackAt = DateTime.UtcNow.AddSeconds(9);
             public RemoteViewerForm Viewer;
@@ -45,10 +46,10 @@ namespace WaterTubeDesktop
         readonly NativeHostEngine host;
         SignalSocket socket;
         Session active;
-        string pendingId = "", pendingPin = "", networkState = "仅局域网";
-        bool sharing, authenticated, registered, skipNext;
+        string networkState = "仅局域网";
+        bool sharing, authenticated, registered, skipNext, hostUpdatePending;
         bool OptionalPin { get { return skipNext || cfg.PinOff; } }
-        DateTime nextAttempt, dialTimeout, blocked, lastPong, lastPing;
+        DateTime nextAttempt, authDeadline, blocked, lastPong, lastPing;
         int failures;
         public int LastRttMs = -1;
         public Action<string> RelayBatonHook;
@@ -118,21 +119,29 @@ namespace WaterTubeDesktop
                         if ((now-item.Seen).TotalSeconds > 12) { nearby.Remove(item.Id); removed++; }
                     if (removed != 0) RefreshDevices();
                 }
-                if (socket == null && cfg.CustomWsUrl.Length != 0 && now >= nextAttempt) Reconnect();
-                if (authenticated && (now-lastPing).TotalSeconds > 20)
-                {
-                    if ((now-lastPong).TotalSeconds > 55) DropSocket("信令超时");
-                    else { lastPing=now; PingServer(); }
-                }
-                if(active != null && !active.Host && !active.SentProof && !active.UsingRelay && active.RelayTicket!="" && now>=active.FallbackAt)
-                    StartPeer(active,null,true);
-                if (active != null && !active.Approved && now > active.Deadline)
-                    End("连接超时，请检查网络或 TURN 配置",true);
-                else if (pendingId != "" && now > dialTimeout) Reject("请求超时，请重试");
-                if (active != null && active.Approved && !active.Host)
-                    Send(active,"ping",new Packet{{"ts",DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}});
+                MaintainConnections(now);
             };
             timer.Start();
+        }
+
+        void MaintainConnections(DateTime now)
+        {
+            if(closing || IsDisposed) return;
+            if (socket == null && cfg.CustomWsUrl.Length != 0 && now >= nextAttempt) Reconnect();
+            if (socket!=null && !authenticated && now>=authDeadline) DropSocket("信令登录超时");
+            if (authenticated && (now-lastPing).TotalSeconds > 20)
+            {
+                if ((now-lastPong).TotalSeconds > 55) DropSocket("信令超时");
+                else { lastPing=now; PingServer(); }
+            }
+            if(active != null && !active.Host && !active.SentProof && !active.UsingRelay && active.RelayTicket!="" && now>=active.FallbackAt)
+                StartPeer(active,null,true);
+            if (active != null && !active.Approved && now > active.Deadline)
+                End("连接超时，请检查网络或 TURN 配置",true);
+            else if (pending!=null && now>pending.Deadline) Reject("请求超时，请重试");
+            if (active!=null && active.Approved) TickFileTransfers(active);
+            if (active != null && active.Approved && !active.Host)
+                Send(active,"ping",new Packet{{"ts",DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}});
         }
 
         static string CleanName(string s)
@@ -141,12 +150,11 @@ namespace WaterTubeDesktop
             if (s.Length == 0) return "远程电脑";
             return s.Substring(0,Math.Min(s.Length,32));
         }
-        bool Busy { get { return active != null || pendingId.Length > 0; } }
 
         void UpdateSharing()
         {
             if (active != null) { End("已断开连接",true); return; }
-            if (pendingId != "") return;
+            if (pending!=null) return;
             sharing = !sharing;
             try { network.SetListening(sharing); }
             catch (System.Net.Sockets.SocketException) { Notice("局域网端口 8789 不可用，请检查端口占用"); }
@@ -164,7 +172,7 @@ namespace WaterTubeDesktop
             pin = Pairing.Digits(6);
             network.OptionalPin=OptionalPin;
             network.Announce();
-            if (registered && sharing) SendWsJson(new Packet{{"type","update-host"},{"pinOptional",OptionalPin},{"passcode",OptionalPin?"":pin}});
+            PublishHostSettings();
             RefreshState();
         }
 
@@ -172,10 +180,11 @@ namespace WaterTubeDesktop
         {
             var old = socket;
             socket = null;
-            authenticated = registered = false;
+            authenticated = registered = hostUpdatePending = false;
             if (old != null) old.Dispose();
             if (active != null && !active.Manual && active.Lan == null) End("信令断开，会话已结束",false);
-            if (pendingId != "" && !nearby.ContainsKey(pendingId)) Reject("信令已断开");
+            awaitingReplies.Clear();
+            if(pending!=null && !pending.Local) Reject("信令已断开");
             online.Clear();
             nextAttempt = DateTime.UtcNow.AddSeconds(15);
             networkState = state;
@@ -189,6 +198,7 @@ namespace WaterTubeDesktop
             SignalSocket.ConfigureTrust(cfg.CustomWsUrl,cfg.CertPin);
             var current = new SignalSocket();
             socket = current;
+            authDeadline=DateTime.UtcNow.AddSeconds(30);
             try
             {
                 await current.Run(cfg.CustomWsUrl, msg => Post(() =>
@@ -202,8 +212,18 @@ namespace WaterTubeDesktop
             if (!closing && current == socket) DropSocket("信令离线，重试中");
         }
 
+        void PublishHostSettings()
+        {
+            if (!sharing || !authenticated) return;
+            // The PIN can change while register-host is still in flight.
+            hostUpdatePending=!registered;
+            if (registered) SendWsJson(new Packet{{"type","update-host"},{"pinOptional",OptionalPin},
+                {"passcode",OptionalPin?"":pin},{"allowRelay",cfg.AllowRelay}});
+        }
+
         void Register()
         {
+            hostUpdatePending=false;
             SendWsJson(new Packet {{"type","register-host"},{"transport",Protocol},{"deviceId",cfg.DeviceId},
                 {"passcode",OptionalPin?"":pin},{"pinOptional",OptionalPin},{"hostname",Environment.MachineName},{"clientType","native-win32"},
                 {"monitors",NativeHostEngine.GetMonitorsList()},{"allowRelay",cfg.AllowRelay}});
@@ -247,7 +267,11 @@ namespace WaterTubeDesktop
             switch (type)
             {
                 case "host-registered":
-                    registered = true; RefreshState(); break;
+                    if(!sharing || Field(msg,"deviceId")!=cfg.DeviceId) break;
+                    registered=true;
+                    if(hostUpdatePending) PublishHostSettings();
+                    RefreshState();
+                    break;
                 case "pong":
                     lastPong = DateTime.UtcNow;
                     serverResult.Text = "信令往返延迟  " + Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - (long)JsonHelper.Dbl(msg,"ts",0)) + " ms";
@@ -262,9 +286,14 @@ namespace WaterTubeDesktop
                             online[key] = new Device { Id=key, Name=CleanName(Field(item,"hostname")), PinOptional=JsonHelper.Bool(item,"pinOptional",false) };
                     }
                     RefreshDevices(); break;
-                case "connect-rejected": Reject(Field(msg,"reason")); break;
-                case "error":
-                case "relay-error": Reject(Field(msg,"error")); break;
+                case "connect-rejected":
+                    if(TakeReply(Field(msg,"targetId"),false)) Reject(Field(msg,"reason"));
+                    break;
+                case "error": Notice(Field(msg,"error")); break;
+                case "relay-error":
+                    if(TakeReply("",true)) Reject(Field(msg,"error"));
+                    else if(active!=null) Notice(Field(msg,"error"));
+                    break;
                 case "relay-baton-created":
                     if (RelayBatonHook != null) RelayBatonHook(Field(msg,"batonCode")); break;
                 case "relay-offer":
@@ -276,14 +305,18 @@ namespace WaterTubeDesktop
                 case "connect-accepted":
                 case "incoming-session":
                     bool incoming = type == "incoming-session", handoff = JsonHelper.Bool(msg,"isRelayHandoff",false);
-                    if (active != null || Field(msg,"transport") != Protocol || id.Length < 8 ||
-                        (incoming ? !registered || !sharing || Busy || (handoff && !cfg.AllowRelay)
-                                  : pendingId == "" || (handoff ? pendingId!="relay" : pendingId!=Field(msg,"targetId"))))
-                    { SendWsJson(new Packet{{"type","end-session"},{"sessionId",id}}); break; }
-                    var session = new Session { Id=id, Host=incoming, HandedOff=handoff, Pin=pendingPin, RelayTicket=Field(msg,"tcpRelayTicket"),
+                    bool expected=incoming ? registered && sharing && !Busy && (!handoff || cfg.AllowRelay)
+                                           : TakeReply(Field(msg,"targetId"),handoff);
+                    if (!expected || active!=null || Field(msg,"transport")!=Protocol || id.Length<8)
+                    {
+                        if(expected && !incoming) Reject("无法识别服务器返回的会话，请重试");
+                        if(active==null || active.Id!=id) SendWsJson(new Packet{{"type","end-session"},{"sessionId",id}});
+                        break;
+                    }
+                    var session = new Session { Id=id, Host=incoming, HandedOff=handoff, Pin=incoming?"":pending.Pin, RelayTicket=Field(msg,"tcpRelayTicket"),
                         Name=CleanName(Field(msg,incoming?"ctrlHostname":"hostname")),
                         Monitors=Items<Packet>(msg,"monitors"), Chain=Items<Packet>(msg,"relayChain") };
-                    pendingId=pendingPin="";
+                    ClearPending();
                     active=session;
                     StartPeer(session, Items<string>(msg,"rtcIceServers").ToArray(), !incoming && cfg.PreferRelay && session.RelayTicket!="");
                     break;
@@ -301,56 +334,6 @@ namespace WaterTubeDesktop
                     if (active != null && !active.Manual && active.Lan == null && id == active.Id) End(type=="session-ended"?"对方已断开连接":"已移交控制权",false);
                     break;
             }
-        }
-
-        void Claim(string code)
-        {
-            if (Busy || !authenticated || code.Length != 6) { Notice("请先连接信令服务，再填写六位接力码"); return; }
-            pendingId="relay"; dialTimeout=DateTime.UtcNow.AddSeconds(15);
-            SendWsJson(new Packet {{"type","relay-accept"},{"transport",Protocol},{"batonCode",code.ToUpperInvariant()},
-                {"deviceId",cfg.DeviceId},{"hostname",Environment.MachineName}});
-            RefreshState();
-        }
-
-        void Reject(string reason)
-        {
-            pendingId=pendingPin="";
-            RefreshState();
-            Notice(reason);
-        }
-
-        async void Dial()
-        {
-            if (active != null) { End("已断开连接",true); return; }
-            if (pendingId != "") { Reject("已取消"); return; }
-            string id=target.Value.Replace(" ","").Trim(), password=secret.Value.Trim();
-            if (!Pairing.IsId(id) || id==cfg.DeviceId) { Notice("请输入对方的 9 位设备码"); target.FocusField(); return; }
-            if (password!="" && !System.Text.RegularExpressions.Regex.IsMatch(password,@"^[0-9]{6}$")) { Notice("请输入对方的 6 位临时密码"); secret.FocusField(); return; }
-            pendingId=id; pendingPin=password; dialTimeout=DateTime.UtcNow.AddSeconds(12);
-            RefreshState();
-            Device device;
-            if (!(cfg.PreferRelay && authenticated && online.ContainsKey(id)) && nearby.TryGetValue(id,out device))
-            {
-                try
-                {
-                    var link = await LocalNetwork.Dial(device.Address);
-                    if (pendingId!=id || closing) { link.Dispose(); return; }
-                    active = new Session {Id="lan-"+Guid.NewGuid().ToString("N"),Lan=link,Name=device.Name,Pin=password};
-                    pendingId=pendingPin="";
-                    ListenLocal(active);
-                    link.Write(new Packet{{"type","hello"},{"transport",Protocol},{"sessionId",active.Id},{"targetId",id}});
-                    RefreshState();
-                    return;
-                }
-                catch
-                {
-                    if (active != null && active.Lan != null) { End("局域网握手失败",false); return; }
-                    if (pendingId!=id) return;
-                }
-            }
-            if (!authenticated) { Reject("未发现设备，请让对方开启共享，或在「网络」中配置同一信令服务"); return; }
-            SendWsJson(new Packet {{"type","connect-request"},{"transport",Protocol},{"targetId",id},{"passcode",password},
-                {"mode","desktop"},{"ctrlDeviceId",cfg.DeviceId},{"ctrlHostname",Environment.MachineName}});
         }
 
         void ListenLocal(Session s)
@@ -489,7 +472,10 @@ namespace WaterTubeDesktop
                     s.Approved=true;
                     secret.Value="";
                     LastRttMs=-1;
+                    var currentMonitors=Items<Packet>(payload,"monitors");
+                    if(currentMonitors.Count>0) s.Monitors=currentMonitors;
                     s.Viewer=new RemoteViewerForm(this,s.Id,s.Name,s.Monitors,s.Chain,false);
+                    s.Viewer.SupportsMonitorRevision=JsonHelper.Bool(payload,"monitorRevision",false);
                     s.Viewer.SetRoute(s.Route);
                     s.Viewer.SetViewOnly(!JsonHelper.Bool(payload,"control",false));
                     s.AcceptsFiles=JsonHelper.Bool(payload,"files",false);
@@ -509,12 +495,14 @@ namespace WaterTubeDesktop
             }
             else if (s.Host && s.Paused)
             {
+                // Keep only the last screen choice. No command is executed during a pause.
+                if (type=="native-input" && kind=="monitor") s.DeferredMonitor=payload;
                 if (type=="native-bulk" && kind=="file-chunk")
                     Send(s,"native-bulk",new Packet{{"type","file-error"},{"transferId",Field(payload,"transferId")},{"error","对方已暂停共享"}});
             }
             else if (s.Host && type=="native-input") host.ExecuteInputCommand(payload);
             else if (!s.Host && type=="native-frame" && s.Viewer!=null)
-                s.Viewer.PushFrame(payload["jpegBytes"] as byte[]);
+                s.Viewer.PushFrame(payload["jpegBytes"] as byte[],JsonHelper.Int(payload,"revision",0));
             else if (type=="native-bulk")
             {
                 if (s.Host && (kind=="file-chunk" || kind=="file-cancel"))
@@ -527,13 +515,7 @@ namespace WaterTubeDesktop
                     catch { Send(s,"native-bulk",new Packet{{"type","file-error"},{"transferId",Field(payload,"transferId")},{"error","无法写入文件，请检查文件名、大小或重名文件"}}); }
                 }
                 else if (!s.Host && (kind=="file-saved" || kind=="file-error"))
-                {
-                    if (s.OutgoingFile!=null && Field(payload,"transferId")==s.OutgoingFile)
-                    {
-                        s.OutgoingFile=null;
-                        Notice(kind=="file-saved"?"对方已收到文件":"对方无法接收，请检查文件名、大小或重名文件");
-                    }
-                }
+                    HandleFileReply(s,payload);
             }
         }
 
@@ -541,6 +523,11 @@ namespace WaterTubeDesktop
         {
             var s=active;
             if (s==null || !s.Host || !s.Approved || s.Closed) return;
+            if (s.Paused && s.DeferredMonitor!=null)
+            {
+                host.ExecuteInputCommand(s.DeferredMonitor);
+                s.DeferredMonitor=null;
+            }
             s.Paused=!s.Paused;
             if (s.Paused)
             {
@@ -563,7 +550,7 @@ namespace WaterTubeDesktop
             s.Approved=true;
             host.QualityPreset=s.UsingRelay?"540p":"native";
             host.TargetFps=s.UsingRelay?20:60;
-            if (!Send(s,"approved",new Packet{{"control",cfg.AllowControl},{"files",cfg.AllowFiles},{"monitors",NativeHostEngine.GetMonitorsList()}})) { End("确认失败，已断开",true); return; }
+            if (!Send(s,"approved",new Packet{{"control",cfg.AllowControl},{"files",cfg.AllowFiles},{"monitorRevision",true},{"monitors",NativeHostEngine.GetMonitorsList()}})) { End("确认失败，已断开",true); return; }
             ConsumeOneTimePin();
             RefreshState();
             new Thread(()=>
@@ -579,6 +566,7 @@ namespace WaterTubeDesktop
                     {
                         int w=960,h=540;
                         bool paused=s.Paused;
+                        var display=host.Display;
                         byte[] frame;
                         if (paused)
                         {
@@ -590,16 +578,16 @@ namespace WaterTubeDesktop
                         else
                         {
                             nextBlank=DateTime.MinValue;
-                            frame=host.CaptureScreenJpegBytes(out w,out h);
+                            frame=host.CaptureScreenJpegBytes(display,out w,out h);
                         }
                         if (s.Closed) break;
-                        if (paused!=s.Paused) continue;
+                        if (paused!=s.Paused || display!=host.Display) continue;
                         if (frame.Length>SessionWire.MaxFrame-160)
                         {
                             Post(()=>{ if (s==active) End("单帧超过 8 MiB，连接已结束，请改用较低画质",true); });
                             break;
                         }
-                        if (s.Peer.TrySendFrame(frame,w,h,s.Id)) consecutiveErrors=0;
+                        if (s.Peer.TrySendFrame(frame,w,h,s.Id,display.Revision)) consecutiveErrors=0;
                         else consecutiveErrors++;
                     }
                     catch { consecutiveErrors++; }
@@ -618,6 +606,7 @@ namespace WaterTubeDesktop
             if (s==null) return;
             active=null;
             s.Closed=true;
+            s.Pin="";
             if (s.Lan!=null) s.Lan.Dispose();
             else if (notify && !s.Manual) SendWsJson(new Packet{{"type","end-session"},{"sessionId",s.Id}});
             if (s.Peer!=null) s.Peer.Dispose();
@@ -639,35 +628,5 @@ namespace WaterTubeDesktop
                 Send(active,"native-input",payload);
         }
 
-        public void SendFileOverSession(string id,string path)
-        {
-            var s=active;
-            if (s==null || s.Host || !s.Approved || s.Id!=id || !s.AcceptsFiles) return;
-            if (s.OutgoingFile!=null) {Notice("正在发送上一个文件");return;}
-            string tid=Guid.NewGuid().ToString("N");
-            s.OutgoingFile=tid;
-            Notice("正在发送 "+Path.GetFileName(path));
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
-                try
-                {
-                    using (var file=File.OpenRead(path))
-                    {
-                        if (file.Length > 1024L*1024*1024) throw new IOException("单个文件不能超过 1 GB");
-                        var buffer=new byte[32768];
-                        do
-                        {
-                            if(s.Closed || s.OutgoingFile!=tid) return;
-                            long offset=file.Position;
-                            int size=file.Read(buffer,0,buffer.Length);
-                            if (!Send(s,"native-bulk",new Packet{{"type","file-chunk"},{"transferId",tid},{"offset",offset},
-                                {"fileName",Path.GetFileName(path)},{"dataBase64",Convert.ToBase64String(buffer,0,size)},{"done",file.Position==file.Length}}))
-                                throw new IOException("连接中断");
-                        } while (file.Position < file.Length);
-                    }
-                }
-                catch (Exception ex) { Send(s,"native-bulk",new Packet{{"type","file-cancel"},{"transferId",tid}}); Post(()=>{if(active==s && s.OutgoingFile==tid){s.OutgoingFile=null;Notice("发送失败  "+ex.Message);}}); }
-            });
-        }
     }
 }

@@ -15,6 +15,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
 RUNTIME = "45.7.0"
 HASHES = {
@@ -45,7 +46,7 @@ def runtime(arch):
         with tempfile.TemporaryDirectory(dir=cache) as tmp:
             candidate = Path(tmp) / name
             subprocess.run(["curl", "--disable", "--fail", "--retry", "2", "--location", "--proto", "=https",
-                            "--max-time", "300", "--output", str(candidate), url], check=True)
+                            "--max-time", "300", "--output", str(candidate), url], check=True, creationflags=HIDDEN)
             if sha256(candidate) != HASHES[arch]:
                 raise ValueError("Electron runtime digest mismatch")
             candidate.replace(file)
@@ -147,6 +148,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir=DIST) as temp:
         stage = Path(temp)
         pin = json.loads(subprocess.check_output(
-            ["node", str(ROOT / "scripts" / "controller-assets.js"), str(stage / "public")]))
+            ["node", str(ROOT / "scripts" / "controller-assets.js"), str(stage / "public")], creationflags=HIDDEN))
         for architecture in (args.arch or HASHES):
             build(architecture, stage, pin)

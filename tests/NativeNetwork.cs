@@ -76,7 +76,7 @@ namespace WaterTubeDesktop
                     incoming.Peer is RelayTransport && local.Peer.IsOpen && incoming.Peer.IsOpen,
                     "The selected TCP relay did not open on both endpoints");
             Require(incoming.Id == local.Id && incoming.Lan == null && local.Lan == null &&
-                    local.SentProof && local.Pin == "" && pendingPin == "", "Unexpected pairing state");
+                    local.SentProof && local.Pin == "" && pending == null, "Unexpected pairing state");
             Require(!incoming.Approved && !local.Approved && local.Viewer == null &&
                     owner.tab == 0 && owner.approval.Text.Contains("请求连接"), "Approval was skipped");
         }

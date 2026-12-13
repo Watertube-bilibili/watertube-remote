@@ -59,6 +59,7 @@ internal static class PeerSmoke
             var body = (Packet)p["payload"];
             if ((string)p["type"] == "native-frame")
             {
+                Require((int)body["revision"]==(frames==0?123456:0),"Display revision mismatch");
                 Require((int)body["w"] == 1920 && (int)body["h"] == 1080 &&
                         jpeg.SequenceEqual((byte[])body["jpegBytes"]), "Invalid image");
                 Interlocked.Increment(ref frames);
@@ -88,7 +89,7 @@ internal static class PeerSmoke
             for (int i = 0; i < 50; ++i) Require(a.TrySend(Data("水管 " + i)), "Cannot send control data");
             Require(ack.WaitOne(5000), "Missing ordered response");
             Require(b.CanSendFrame, "No initial capture capacity");
-            Require(b.TrySendFrame(jpeg, 1920, 1080, "test-id"), "Frame send failed");
+            Require(b.TrySendFrame(jpeg, 1920, 1080, "test-id",123456), "Frame send failed");
             Require(image.WaitOne(8000), "Frame did not arrive");
             for (int i = 0; i < 24; ++i)
                 Require(b.TrySendFrame(jpeg, 1920, 1080, "test-id"), "Backpressure failed");

@@ -136,8 +136,11 @@ namespace WaterTubeDesktop
             int previous=owner.host.TargetFps;
             owner.Receive(request,new Packet {{"type","native-input"},{"payload",new Packet{{"type","stream-config"},{"fps",55}}}});
             Require(owner.host.TargetFps==previous,"Input applied while paused");
+            var beforePauseDisplay=owner.host.Display;
+            owner.Receive(request,new Packet {{"type","native-input"},{"payload",new Packet{{"type","monitor"},{"monitor",0}}}});
+            Require(owner.host.Display==beforePauseDisplay && request.DeferredMonitor!=null,"Monitor changed during privacy pause");
             owner.trayPause.PerformClick();
-            Require(!request.Paused,"Resume failed");
+            Require(!request.Paused && owner.host.Display!=beforePauseDisplay && request.DeferredMonitor==null,"Resume failed");
             caller.LocalCommand("quality native");
             PumpUntil(()=>owner.host.QualityPreset=="native","Session did not resume");
             Interlocked.Exchange(ref permit,1);
@@ -270,6 +273,9 @@ namespace WaterTubeDesktop
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 RegressionUi();
+                RegressionViewer();
+                VerifyFileUploads();
+                VerifyConnectionRequests();
                 using (var owner = new WaterTubeMainForm(AppDomain.CurrentDomain.BaseDirectory, true))
                 using (var caller = new WaterTubeMainForm(AppDomain.CurrentDomain.BaseDirectory, true))
                 {

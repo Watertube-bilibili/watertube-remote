@@ -3,6 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 require('../public/js/native-peer');
+require('./controller-ui');
 
 class TestChannel {
   constructor(options) {
@@ -134,6 +135,82 @@ test('native and fragmented frame formats, authorization boundary, acknowledgeme
   assert.ok(peer.closed);
 });
 
+const jpeg = Buffer.from([255, 216, 255, 217]);
+function screenPacket(revision) {
+  const parts = [Buffer.from([160, 0, 90, 0, sessionId.length]), Buffer.from(sessionId)];
+  if (revision != null) {
+    const tag = Buffer.alloc(8);
+    tag.write('WTM1');
+    tag.writeInt32LE(revision, 4);
+    parts.push(tag);
+  }
+  return Buffer.concat([...parts, jpeg]);
+}
+
+test('rapid monitor changes skip stale frames, retain acknowledgements and gate input until the requested screen', async t => {
+  const painted = [];
+  const peer = await start(t, { onFrame: data => painted.push(Buffer.from(data)) });
+  peer.frames.open();
+  peer.control.open();
+  await meta(peer, { type: 'approved', control: true, monitorRevision: true });
+  const deliver = data => { peer.frames.onmessage({ data }); return peer.imageQueue; };
+  await deliver(screenPacket());
+  assert.deepEqual(painted, [jpeg]);
+  const move = { type: 'move', x: 0.1, y: 0.2 };
+  assert.ok(peer.sendInput(move));
+  for (const monitor of [1, 1, 0]) assert.ok(peer.setStream('native', 60, monitor));
+  const changes = peer.control.sent.map(b => JSON.parse(b).payload).filter(p => p.type === 'monitor');
+  assert.deepEqual(changes, [{ type: 'monitor', monitor: 1, revision: 1 }, { type: 'monitor', monitor: 0, revision: 2 }]);
+  assert.equal(peer.sendInput(move), false);
+  assert.equal(peer.sendInput({ type: 'releaseAll' }), true);
+  for (const rev of [undefined, 1, 3, -1, 0]) await deliver(screenPacket(rev));
+  assert.deepEqual(painted, [jpeg]);
+  assert.equal(peer.sendInput(move), false);
+  const frame = screenPacket(2);
+  for (let offset = 0; offset < frame.length; offset += 7) {
+    const chunk = Buffer.alloc(12);
+    chunk.writeUInt32LE(frame.length, 4);
+    chunk.writeUInt32LE(offset, 8);
+    await deliver(Buffer.concat([chunk, frame.subarray(offset, offset + 7)]));
+  }
+  await deliver(screenPacket(1));
+  assert.deepEqual(painted, [jpeg, jpeg]);
+  assert.deepEqual(peer.frames.sent.map(b => [...b]), Array(8).fill([0]));
+  assert.ok(peer.sendInput(move));
+});
+
+test('an asynchronous decode that finishes after a second switch cannot enable pointer input', async t => {
+  let unblock;
+  const wait = new Promise(resolve => { unblock = resolve; });
+  const peer = await start(t, { onFrame: () => wait });
+  peer.frames.open();
+  peer.control.open();
+  await meta(peer, { type: 'approved', control: true, monitorRevision: true });
+  peer.setStream('native', 60, 1);
+  const old = peer.handleImage(screenPacket(1));
+  peer.setStream('native', 60, 0);
+  unblock();
+  await old;
+  const click = { type: 'mouse', action: 'down', button: 'left', x: 0.2, y: 0.3 };
+  assert.equal(peer.sendInput(click), false);
+  await peer.handleImage(screenPacket(2));
+  assert.equal(peer.sendInput(click), true);
+  assert.deepEqual(peer.frames.sent.map(b => [...b]), [[0], [0]]);
+});
+
+test('a legacy host continues to use untagged JPEGs after monitor changes', async t => {
+  const painted = [];
+  const peer = await start(t, { onFrame: data => painted.push(Buffer.from(data)) });
+  peer.frames.open();
+  peer.control.open();
+  await meta(peer, { type: 'approved', control: false });
+  assert.ok(peer.setStream('native', 60, 1));
+  assert.deepEqual(JSON.parse(peer.control.sent[1]).payload, { type: 'monitor', monitor: 1 });
+  await peer.handleImage(screenPacket());
+  assert.deepEqual(painted, [jpeg]);
+  assert.equal(peer.frames.sent.length, 1);
+});
+
 test('manual approval reports bounded monitor dimensions without changing screen indexes', async t => {
   const screen = { width: 1920, height: 1080, primary: true };
   const extra = { ...screen, primary: 'yes', hostname: 'unexpected' };
@@ -216,6 +293,23 @@ test('file transfer requires distinct permission and a matching save receipt', a
   }), /未能保存/);
 });
 
+test('reserved Windows device names are rejected before reading file data', async t => {
+  const peer = await start(t);
+  peer.frames.open();
+  peer.control.open();
+  await meta(peer, { type: 'approved', control: true, files: true });
+  for (const name of ['CONIN$', 'ConOut$.txt', 'NUL   .txt', 'CoM¹', 'LPT².log', 'COM³ .zip', 'lpt0.x', 'AUX.1.2']) {
+    await assert.rejects(peer.sendFile({ name, size: 5 }), /文件名/);
+  }
+  assert.equal(peer.control.sent.length, 1);
+  for (const name of ['Auxiliary.txt', 'COM10.log', '文档 LPT².txt']) {
+    await peer.sendFile(new File(['a'], name), () => {
+      const { transferId } = JSON.parse(peer.control.sent.at(-1)).payload;
+      fileReply(peer, { type: 'file-saved', transferId });
+    });
+  }
+});
+
 test('file send stops on permission change, queue pressure and disconnect', async t => {
   const file = new File([Buffer.alloc(40000)], 'test.txt');
   for (const permissions of [{ control: false, files: true }, { control: true, files: 'true' }, { control: true }]) {
@@ -239,6 +333,42 @@ test('file send stops on permission change, queue pressure and disconnect', asyn
   peer.close();
   await assert.rejects(pending, /已断开/);
   assert.equal(peer.control.sent.length, 4);
+});
+
+test('cancel, disconnect or a negative receipt interrupts a stalled document read', async t => {
+  for (const reason of ['cancel', 'close', 'file-error']) {
+    const peer = await start(t);
+    peer.frames.open();
+    peer.control.open();
+    await meta(peer, { type: 'approved', control: true, files: true });
+    let unblock, reading;
+    const started = new Promise(resolve => { reading = resolve; });
+    const delayed = new Promise(resolve => { unblock = resolve; });
+    const file = {
+      size: 32769, name: '来自手机.txt',
+      slice: offset => !offset ? new Uint8Array(32768) : { arrayBuffer() { reading(); return delayed; } }
+    };
+    const result = peer.sendFile(file).catch(e => e.message);
+    await started;
+    const id = JSON.parse(peer.control.sent.at(-1)).payload.transferId;
+    if (reason === 'cancel') peer.cancelFile();
+    else if (reason === 'close') peer.close();
+    else await fileReply(peer, { type: reason, transferId: id });
+    let timeout;
+    try {
+      const message = await Promise.race([result, new Promise(resolve => {
+        timeout = setTimeout(() => resolve('still waiting for the document provider'), 300);
+      })]);
+      assert.match(message, { cancel: /已取消/, close: /已断开/, 'file-error': /未能保存/ }[reason]);
+      assert.equal(peer.upload, null);
+    } finally {
+      clearTimeout(timeout);
+      unblock(new ArrayBuffer(1));
+      await result;
+    }
+    const sent = peer.control.sent.slice(1).map(b => JSON.parse(b).payload.type);
+    assert.deepEqual(sent, reason === 'cancel' ? ['file-chunk', 'file-cancel'] : ['file-chunk']);
+  }
 });
 
 // Synthetic event target only. No browser, keyboard, desktop or OS pointer.
@@ -287,6 +417,26 @@ test('direct taps, hold, drag, letterboxing, physical mouse and lost capture', (
   fire('pointerdown', 7, 200, 200, 0, mouse);
   fire('lostpointercapture', 7);
   assert.equal(packets.at(-1).type, 'releaseAll');
+});
+
+test('an unrelated pen or touch cancellation cannot steal a held mouse button', () => {
+  const { fire, packets } = surface();
+  const mouse = { pointerType: 'mouse', button: 0 };
+  fire('pointerdown', 2, 200, 200, 0, mouse);
+  fire('pointerdown', 3, 210, 200, 10, { pointerType: 'pen', button: 2 });
+  fire('pointercancel', 4, 190, 200);
+  fire('pointerup', 3, 210, 200, 20, { pointerType: 'pen', button: 2 });
+  fire('pointerup', 2, 200, 200, 30, mouse);
+  assert.deepEqual(packets.map(p => [p.button, p.action]), [['left', 'down'], ['left', 'up']]);
+});
+
+test('a pointer that disappeared before capture produces no remote click', () => {
+  const { canvas, touch, fire, packets } = surface();
+  canvas.setPointerCapture = () => { throw new DOMException('gone', 'NotFoundError'); };
+  fire('pointerdown', 1, 200, 200);
+  fire('pointerup', 1, 200, 200);
+  assert.equal(touch.touches.size, 0);
+  assert.deepEqual(packets, []);
 });
 
 test('two-finger tap, scrolling and pinch zoom are mutually exclusive', () => {

@@ -1,6 +1,6 @@
-# 水管远控 · WaterTube Remote 1.3.2
+# 水管远控 · WaterTube Remote 1.3.3
 
-**Windows 1.3.2**　新增关闭和最小化到托盘，保留 1.3.1 的菜单崩溃和界面抖动修复。Mac、Android、网页和服务端沿用 1.3.0。升级便携版前先退出程序，解压到原目录即可保留 `data` 里的设备码和设置。
+**1.3.3 稳定性更新**　修复快速重连、切屏后误点、文件发送卡住和部分手机键盘松键丢失。Windows 保留关闭到托盘与最小化到托盘功能。升级前请右键托盘图标，选「退出水管远控」。便携版解压到原目录即可保留 `data` 里的设备码和设置。
 
 从 Windows、Mac、Android 或浏览器连接一台有人确认的 Windows 电脑。Windows 主界面用 WinForms 实现，双击即可启动。默认关闭共享、远端键鼠、文件接收和接力。
 
@@ -10,11 +10,11 @@
 
 | 平台 | 发行文件 | 可以做什么 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.2/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.2/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
-| macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
-| Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-Android.apk) | 控制 Windows，建议使用新版 Android System WebView |
-| Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |
-| 自建服务 | [服务端 ZIP](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.0/WaterTube-Server-Standalone.zip) | Node.js 20+，含信令、可选 TCP 中转和部署脚本 |
+| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
+| macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
+| Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-Android.apk) | 控制 Windows，建议使用新版 Android System WebView |
+| Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |
+| 自建服务 | [服务端 ZIP](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Server-Standalone.zip) | Node.js 20+，含信令、可选 TCP 中转和部署脚本 |
 
 Windows 需要 .NET Framework 4.8 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。便携版请完整解压再运行 `WaterTubeRemote.exe`。Windows 应用未做代码签名。Mac 包没有 Apple Developer ID 签名或公证，系统可能限制首次运行。Android 包已签名。可对照发行页 `SHA256SUMS.txt` 检查下载内容。
 
@@ -59,10 +59,10 @@ Windows 需要 .NET Framework 4.8 和 [Visual C++ x64 运行库](https://aka.ms/
 - **免密码**　首页「密码选项」可选「仅下次免密码」或「始终免密码」。对方将密码框留空。一次免密码只在成功允许后消耗，拒绝不消耗，重启后失效。首页「启用密码」或「设置」可随时恢复。免密仍需本机逐次确认。
 - **看清小字**　悬浮工具栏里选「画质 → 不限制」。按原始分辨率使用 JPEG 质量 100，目标 144 FPS。JPEG 仍有损，帧率取决于采集、编码、网络和解码。仍保留单帧大小和待确认帧数上限。
 - **网络慢**　看工具栏上的实际路径、往返时间、帧率和带宽。Windows 间 TCP 中转默认 540P、目标 20 FPS。可在「网络」勾选「连接时优先使用 TCP 中转」。服务器需提供这项功能。UDP TURN 需要单独部署。
-- **发文件**　经对方授权可发送单个不超过 1 GiB 的文件。网页、Mac 和 Android 的发送入口需要已允许键鼠、允许文件且退出仅查看模式。传输过程中可查看进度和取消。接收方在「设置」打开收件目录。重名文件不会被覆盖，未传完的临时文件在正常断开时清理。
+- **发文件**　经对方授权可发送单个不超过 1 GiB 的文件。网页、Mac 和 Android 的发送入口需要已允许键鼠、允许文件且退出仅查看模式。Windows 发送大文件时，可点工具栏上的「取消」停止发送。显示「等回执」时文件已提交，请等对方确认。超过 60 秒没有进展会释放传输。等待回执超时时，先核对对方是否已收到。接收方在「设置」打开收件目录。重名文件不会被覆盖，未传完的临时文件在正常断开时清理。
 - **快捷键**　主窗口 `Ctrl+L` 聚焦设备码，`F11` 切换全屏。Windows 会话中 `Ctrl+Shift+V` 切换仅查看，不会提升对方授予的权限。
 - **暂停共享**　Windows 被控端可暂时停止画面、键鼠与文件接收。对方会看到暂停提示，点击「继续」恢复画面。传输中的文件需要重新发送。
-- **查看细节**　Windows 查看器用 Ctrl 加滚轮以鼠标位置为中心放大，中键拖动平移。「调控」可切换屏幕、调整帧率、置顶或恢复适应窗口。
+- **查看细节**　Windows 查看器用 Ctrl 加滚轮以鼠标位置为中心放大，中键拖动平移。「调控」可切换屏幕、调整帧率、置顶或恢复适应窗口。双方都升级到 1.3.3 后，切屏会忽略上一块屏幕迟到的画面。旧主机没有切屏序号，操作前请先核对画面。
 
 ## 水管命令行
 
@@ -77,6 +77,10 @@ Windows 需要 .NET Framework 4.8 和 [Visual C++ x64 运行库](https://aka.ms/
 | view on、view off、disconnect | 切换仅查看或断开，不能越过对方的授权 |
 
 水管命令行仅识别列出的应用命令。设置中的 CMD 和 PowerShell 在本机启动，作为被控端共享时不可从这里打开。没有开放远端后台执行任意系统命令的接口。
+
+## 升级和设置恢复
+
+升级遇到文件占用时，先退出仍在运行的旧版，再重新安装。配置文件损坏时，客户端会在原位置备份为 `desktop-config.json.<随机标识>.bak`，重建设备码，恢复默认权限。若文件被锁定或由更高版本创建，使用临时设备码，保留原文件。跨 Windows 账户复制后，如果原令牌无法解密，需要在「网络」重新填写。
 
 ## 开发和验证
 
@@ -98,4 +102,4 @@ npm start -- --check-server
 
 `--check-server` 使用本机保存的地址、证书指纹和令牌，完成一次信令登录和延迟检查。退出码 0 表示成功，2 表示没有设置服务器，3 表示连接、认证或应答失败。该命令不会开启共享。
 
-[Android 构建](android/README.md) · [macOS 构建](macos/README.md) · [连接与权限设计](DESIGN.md) · [版本范围](PRODUCT.md)
+[测试范围和发布检查](https://github.com/Watertube-bilibili/watertube-remote/blob/main/TESTING.md) · [Android 构建](android/README.md) · [macOS 构建](macos/README.md) · [连接与权限设计](DESIGN.md) · [版本范围](PRODUCT.md)

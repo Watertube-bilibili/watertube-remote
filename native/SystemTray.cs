@@ -83,7 +83,7 @@ namespace WaterTubeDesktop
         void DisconnectFromTray()
         {
             if(active!=null) End("已断开连接",true);
-            else if(pendingId!="") Reject("已取消连接");
+            else if(pending!=null) Reject("已取消连接");
         }
 
         void StopSharingFromTray()

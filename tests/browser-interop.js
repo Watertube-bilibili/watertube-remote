@@ -48,7 +48,7 @@ async function run() {
         onApproved({ control }) {
           assert.equal(control, false);
           assert.equal(peer.sendInput({ type: 'move', x: 0.4, y: 0.3 }), false);
-          assert.equal(peer.setStream('unlimited'), true);
+          assert.equal(peer.setStream('unlimited', 144, 1), true);
         },
         onFrame(jpeg, w, h) {
           assert.equal(w, 1920);

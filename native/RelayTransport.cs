@@ -258,13 +258,13 @@ namespace WaterTubeDesktop
             return Enqueue(Control, bytes, bulk);
         }
 
-        public bool TrySendFrame(byte[] jpeg, int width, int height, string sessionId)
+        public bool TrySendFrame(byte[] jpeg, int width, int height, string sessionId, int revision=0)
         {
             lock (_queue)
             {
                 if (!IsOpen) return false;
                 if (!FrameWindowAvailable()) return true;
-                byte[] bytes = SessionWire.Frame(jpeg, width, height, sessionId, HeaderSize);
+                byte[] bytes = SessionWire.Frame(jpeg, width, height, sessionId, HeaderSize, revision);
                 if (bytes == null || !Enqueue(Frame, bytes, false)) return false;
                 ++_queuedImages;
                 ++_frames;
