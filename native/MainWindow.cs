@@ -11,6 +11,8 @@ namespace WaterTubeDesktop
 {
     partial class WaterTubeMainForm : Form
     {
+        static readonly Size DefaultWorkspace=new Size(840,544);
+        static readonly Size CompactWorkspace=new Size(736,484);
         static readonly string AppVersion=typeof(WaterTubeMainForm).Assembly.GetName().Version.ToString(3);
         readonly string baseDir;
         readonly DesktopConfig cfg;
@@ -23,8 +25,10 @@ namespace WaterTubeDesktop
         readonly Panel[] page=new Panel[4];
         Panel rail,header;
         Surface identity,remote,devices,access,options,netBox,wake;
-        Label title,feedback,pass,deviceId,localStatus,peerTitle,empty,serverResult,version,approval,localName,policy;
+        Label title,feedback,pass,pinLabel,deviceId,localStatus,peerTitle,empty,serverResult,version,approval,localName,policy,fontCredit,macLabel;
         ActionButton manual,pause,share,connect,status,theme,accept,deny,copy,rotate,more,refresh,relay,pinMode,pinPreference;
+        ActionButton streamButton,wakeButton;
+        readonly ActionButton[] preferences=new ActionButton[6];
         Entry target,secret,ws,token,wolName,wolMac,baton,fingerprint;
         CheckBox control,files,handoff,preferRelay,lanSwitch;
         ListBox list,saved;
@@ -39,8 +43,25 @@ namespace WaterTubeDesktop
 
         static int P(int value) {return Ink.Px(value);}
         static string FormatId(string id) {return !Pairing.IsId(id)?id:id.Substring(0,3)+" "+id.Substring(3,3)+" "+id.Substring(6);}
-        static void Place(Control c,int x,int y,int width,int height) { c.SetBounds(P(x),P(y),P(width),P(height)); }
+        // Round the two edges together. At fractional DPI, separately rounding a
+        // position and width can leave neighboring controls a pixel out of alignment.
+        static void Place(Control c,int x,int y,int width,int height)
+        {
+            int left=P(x),top=P(y);
+            c.SetBounds(left,top,P(x+width)-left,P(y+height)-top);
+        }
         protected override bool ShowWithoutActivation {get{return preview;}}
+
+        // Reserve space around the entire window, including the native title bar.
+        // Keep the requested DPI until the compact layout would no longer fit.
+        static Size InitialWorkspace(Size area,Size frame,float dpi,out float scale)
+        {
+            int width=Math.Max(1,(int)(area.Width*.9)-frame.Width);
+            int height=Math.Max(1,(int)(area.Height*.9)-frame.Height);
+            scale=Math.Min(dpi/96f,Math.Min(width/(float)CompactWorkspace.Width,height/(float)CompactWorkspace.Height));
+            return new Size(Math.Min(width,(int)Math.Round(DefaultWorkspace.Width*scale)),
+                Math.Min(height,(int)Math.Round(DefaultWorkspace.Height*scale)));
+        }
 
         public WaterTubeMainForm(string folder, bool previewOnly=false, bool checkOnly=false)
         {
@@ -56,12 +77,16 @@ namespace WaterTubeDesktop
             KeyPreview=true;
             Text="水管远控  ·  WaterTube Remote";
             StartPosition=FormStartPosition.CenterScreen;
-            var area=Screen.PrimaryScreen.WorkingArea;
-            using (var g=CreateGraphics())
-                Ink.Scale=preview?1:Math.Max(.8f,Math.Min(g.DpiX/96f,Math.Min((area.Width-42)/948f,(area.Height-60)/640f)));
-            Font=Ink.Face(14);
-            MinimumSize=SizeFromClientSize(new Size(P(928),P(616)));
-            ClientSize=new Size(Math.Min(area.Width-28,P(1120)),Math.Min(area.Height-48,P(704)));
+            Size workspace=DefaultWorkspace;
+            // Hidden diagnostics also need the form handle for BeginInvoke.
+            using(var g=CreateGraphics())
+            {
+                if(preview) Ink.Scale=1;
+                else workspace=InitialWorkspace(Screen.PrimaryScreen.WorkingArea.Size,SizeFromClientSize(Size.Empty),g.DpiX,out Ink.Scale);
+            }
+            Font=Ink.Face(13);
+            MinimumSize=SizeFromClientSize(new Size(P(CompactWorkspace.Width),P(CompactWorkspace.Height)));
+            ClientSize=workspace;
             string ico=Path.Combine(folder,"assets","icon.ico");
             Icon=File.Exists(ico)?new Icon(ico,48,48):SystemIcons.Application;
             Build();
@@ -136,9 +161,9 @@ namespace WaterTubeDesktop
             finally { changingFull=false;Reflow(); }
         }
 
-        Label Caption(Control parent,string text,int size=14,bool bold=false,bool muted=false,string family="Microsoft YaHei UI")
+        Label Caption(Control parent,string text,int size=13,bool bold=false,bool muted=false)
         {
-            var label=new Label {Text=text,Font=Ink.Face(size,bold,family),TextAlign=ContentAlignment.MiddleLeft,
+            var label=new Label {Text=text,Font=Ink.Face(size,bold),TextAlign=ContentAlignment.MiddleLeft,
                 UseMnemonic=false,AutoEllipsis=true,BackColor=Color.Transparent};
             palette.Add(()=>label.ForeColor=muted?Ink.Muted:Ink.Text);
             parent.Controls.Add(label);return label;
@@ -157,9 +182,9 @@ namespace WaterTubeDesktop
         }
         CheckBox Check(Control parent,string label,int y,bool initial,Action<bool> set)
         {
-            var box=new CheckBox {Text="  "+label,Checked=initial,BackColor=Color.Transparent,Cursor=Cursors.Hand};
+            var box=new CheckBox {Text=" "+label,Checked=initial,BackColor=Color.Transparent,Cursor=Cursors.Hand};
             palette.Add(()=>box.ForeColor=Ink.Text);
-            Place(box,29,y,284,32);parent.Controls.Add(box);
+            Place(box,19,y,238,30);parent.Controls.Add(box);
             box.CheckedChanged+=(s,e)=>{set(box.Checked);Save();RefreshState();};
             return box;
         }
@@ -168,13 +193,13 @@ namespace WaterTubeDesktop
             var box=new Surface();
             parent.Controls.Add(box);
             if(text.Length==0)return box;
-            var label=Caption(box,text,19,true);
-            Place(label,28,23,218,32);
+            var label=Caption(box,text,16,true);
+            Place(label,17,12,text.Length*16+16,26);
             return box;
         }
         ListBox Rows(Control parent)
         {
-            var rows=new ListBox {BorderStyle=BorderStyle.None,IntegralHeight=false,Font=Ink.Face(15),ItemHeight=P(34),DrawMode=DrawMode.OwnerDrawFixed};
+            var rows=new ListBox {BorderStyle=BorderStyle.None,IntegralHeight=false,Font=Ink.Face(13),ItemHeight=P(28),DrawMode=DrawMode.OwnerDrawFixed};
             palette.Add(()=>{rows.ForeColor=Ink.Text;rows.BackColor=Ink.Sheet;});
             rows.DrawItem+=(s,e)=>
             {
@@ -209,59 +234,64 @@ namespace WaterTubeDesktop
                 break;
             }
             logo.Disposed+=(o,e)=>{if(logo.Image!=null)logo.Image.Dispose();};
-            Place(logo,21,31,39,39);rail.Controls.Add(logo);
-            Place(Caption(rail,"水管远控",19,true),68,23,115,34);
-            Place(Caption(rail,"WaterTube",13,false,true,"Segoe UI"),70,51,102,21);
+            Place(logo,16,19,33,33);rail.Controls.Add(logo);
+            Place(Caption(rail,"水管远控",16,true),55,14,86,23);
+            Place(Caption(rail,"WaterTube",12,false,true),56,38,86,19);
             var glyphs=new[]{"\uE8AF","\uE7F8","\uE774","\uE713"};
             for(int i=0;i<4;i++)
             {
                 int index=i;
                 nav[i]=ButtonFor(rail,pages[i],glyphs[i],()=>ChangePage(index),"nav");
-                Place(nav[i],14,111+i*55,160,44);
+                Place(nav[i],10,74+(i==0?0:i+1)*42,126,37);
                 page[i]=new BufferedPanel {Visible=false};
                 Controls.Add(page[i]);
             }
-            Place(ButtonFor(rail,"命令行","\uE756",OpenConsole,"nav","打开水管命令行  Ctrl + K"),14,331,160,44);
+            streamButton=ButtonFor(rail,"局域网串流","\uE7F4",OpenLanStream,"nav","在独立窗口打开局域网串流");
+            streamButton.Name="lanStream";
+            Place(streamButton,10,116,126,37);
+            Place(ButtonFor(rail,"命令行","\uE756",OpenConsole,"nav","打开水管命令行  Ctrl + K"),10,284,126,37);
             toTray=ButtonFor(rail,"收起到托盘","\uE74A",()=>HideToTray(),"nav","收起到托盘，保持后台运行");
             theme=ButtonFor(rail,"深色模式","\uE708",()=>{cfg.Theme=Ink.Night?"pearl":"twilight";Save();ApplyTheme();},"nav");
-            version=Caption(rail,"v"+AppVersion+"   ·   Windows x64",12,false,true,"Segoe UI");
+            version=Caption(rail,"v"+AppVersion+"  Windows x64",11,false,true);
+            fontCredit=Caption(rail,"字体  HarmonyOS Sans",11,false,true);
             header=new BufferedPanel();Controls.Add(header);
-            title=Caption(header,"",25,true);
+            title=Caption(header,"",21,true);
             manual=ButtonFor(header,"网页配对","\uE774",OpenManual,"subtle","用网页、手机或 Mac 生成的邀请配对");
             status=ButtonFor(header,"仅手动配对","\uE839",()=>{if(active!=null&&active.Approved)End("已断开",true);else ChangePage(2);},"","查看连接状态");
             var full=ButtonFor(header,"","\uE740",ToggleFull,"","全屏  F11");full.Name="full";
-            feedback=Caption(this,"",13,false,true); feedback.AccessibleRole=AccessibleRole.StatusBar;
+            feedback=Caption(this,"",12,false,true); feedback.AccessibleRole=AccessibleRole.StatusBar;
             identity=Sheet(page[0],"本机信息");identity.Identity=true;
-            localName=Caption(identity,preview?"STUDIO-PC":Environment.MachineName,14,false,true,"Segoe UI");
-            Place(Caption(identity,"设备码",14,false,true),28,99,160,23);
-            deviceId=Caption(identity,FormatId(cfg.DeviceId),32,true,false,"Segoe UI");
+            localName=Caption(identity,preview?"STUDIO-PC":Environment.MachineName,12,false,true);
+            Place(Caption(identity,"设备码",13,false,true),18,54,160,22);
+            deviceId=Caption(identity,FormatId(cfg.DeviceId),26,true);
             copy=ButtonFor(identity,"","\uE8C8",()=>{try{Clipboard.SetText(cfg.DeviceId);Notice("已复制本机设备码");}catch{Notice("剪贴板暂时不可用");}},"","复制设备码");
-            Place(Caption(identity,"临时密码",14,false,true),28,192,144,23);
-            pass=Caption(identity,"",25,true,false,"Consolas");
+            pinLabel=Caption(identity,"临时密码",13,false,true);
+            Place(pinLabel,18,122,213,22);
+            pass=Caption(identity,"",16,true);
             pinMode=ButtonFor(identity,"密码选项  ▾","",()=>PasswordMenu(pinMode),"","切换临时密码设置");
             rotate=ButtonFor(identity,"","\uE72C",NewPin,"","更换临时密码");
             share=ButtonFor(identity,"开启共享","\uE8FA",UpdateSharing,"subtle");
             pause=ButtonFor(identity,"暂停","\uE769",ToggleSharingPause,"subtle","暂停或继续当前共享");
-            localStatus=Caption(identity,"",13,false,true);
+            localStatus=Caption(identity,"",12,false,true);
             remote=Sheet(page[0],"连接远程设备");
-            Place(Caption(remote,"对方设备码",14,false,true),28,77,184,24);
+            Place(Caption(remote,"对方设备码",13,false,true),18,54,184,22);
             target=Input(remote,"对方设备码",13,false,()=>secret.FocusField());
-            Place(Caption(remote,"临时密码",14,false,true),28,172,184,24);
+            Place(Caption(remote,"临时密码",13,false,true),18,122,184,22);
             secret=Input(remote,"临时密码",6,true,Dial);
             connect=ButtonFor(remote,"连接设备","\uE72A",Dial,"primary");
-            connect.Font=Ink.Face(16,true);
-            policy=Caption(remote,"优先直连，连接前由对方确认",13,false,true);
+            connect.Font=Ink.Face(14,true);
+            policy=Caption(remote,"优先直连，连接前由对方确认",12,false,true);
             relay=ButtonFor(remote,"接力码","\uE71B",OpenRelay,"","使用一次性接力码");
             devices=Sheet(page[0],"");
-            peerTitle=Caption(devices,"在线设备",17,true);
+            peerTitle=Caption(devices,"在线设备",15,true);
             more=ButtonFor(devices,"全部设备  ›","",()=>ChangePage(1));
             refresh=ButtonFor(devices,"","\uE72C",()=>{if(authenticated)SendWsJson(new Packet{{"type","list-peers"}});network.Announce();RefreshDevices();Notice("设备列表已刷新");},"","刷新设备列表");
             list=Rows(devices);tips.SetToolTip(list,"双击设备即可填入设备码");
             list.DoubleClick+=(s,e)=>PickDevice();
             list.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter)PickDevice();};
-            empty=Caption(devices,"暂未发现设备。请在另一台电脑上开启共享。",14,false,true);
+            empty=Caption(devices,"暂未发现设备。请在另一台电脑上开启共享。",13,false,true);
             empty.TextAlign=ContentAlignment.MiddleCenter;
-            approval=Caption(devices,"",14,true);
+            approval=Caption(devices,"",13,true);
             accept=ButtonFor(devices,"允许本次连接","",Approve,"primary");
             deny=ButtonFor(devices,"拒绝","",()=>End("已拒绝连接",true),"danger");
             BuildTools();
@@ -270,32 +300,30 @@ namespace WaterTubeDesktop
         void BuildTools()
         {
             wake=Sheet(page[1],"局域网唤醒");
-            Place(Caption(wake,"设备名称",14,false,true),28,76,180,24);
+            Place(Caption(wake,"设备名称",13,false,true),18,45,132,23);
             wolName=Input(wake,"设备名称",36,false,()=>wolMac.FocusField());
-            Place(wolName,28,108,181,43);
-            Place(Caption(wake,"MAC 地址",14,false,true),227,76,190,24);
+            macLabel=Caption(wake,"MAC 地址",13,false,true);
             wolMac=Input(wake,"MAC 地址",17,false,Wake);
-            Place(wolMac,227,108,230,43);
-            Place(ButtonFor(wake,"保存并唤醒","",Wake,"primary"),477,108,138,43);
+            wakeButton=ButtonFor(wake,"保存并唤醒","",Wake,"primary");
             saved=Rows(wake);saved.DoubleClick+=(s,e)=>{int i=saved.SelectedIndex; if(i>=0){wolName.Value=Field(cfg.WolDevices[i],"name");wolMac.Value=Field(cfg.WolDevices[i],"mac");Wake();}};
             RefreshWol();
             netBox=Sheet(page[2],"信令服务");
-            Place(Caption(netBox,"使用中转无需开启局域网。启用局域网或 P2P 直连时，Windows 可能询问联网权限。",14,false,true),28,63,610,30);
-            Place(Caption(netBox,"服务器地址   ·   wss://remote.example.com/ws"),28,117,540,25);
+            Place(Caption(netBox,"中转无需开启局域网。局域网或 P2P 直连可能触发 Windows 联网提示。",12,false,true),18,40,524,23);
+            Place(Caption(netBox,"服务器地址   ·   wss://remote.example.com/ws"),18,74,465,22);
             ws=Input(netBox,"信令地址",512,false,()=>token.FocusField());ws.Value=cfg.CustomWsUrl;
-            Place(Caption(netBox,"访问令牌"),28,215,185,25);
+            Place(Caption(netBox,"访问令牌"),18,143,75,22);
             Place(ButtonFor(netBox,"复制令牌","\uE8C8",()=>{
                 if(token.Value.Length==0){Notice("当前没有令牌");return;}
                 try{Clipboard.SetText(token.Value);Notice("已复制访问令牌，请只分享给可信设备");}catch{Notice("剪贴板暂时不可用");}
-            }),158,210,122,33);
+            }),96,140,102,28);
             token=Input(netBox,"访问令牌",512,true,ApplyServer);token.Value=cfg.CustomToken;
-            Place(Caption(netBox,"证书指纹   ·   仅自签名服务器需要，填写 SHA-256"),28,304,560,25);
+            Place(Caption(netBox,"证书指纹   ·   仅自签名服务器需要，填写 SHA-256"),18,213,465,22);
             fingerprint=Input(netBox,"证书指纹",100,false,ApplyServer);fingerprint.Value=cfg.CertPin;
-            Place(ButtonFor(netBox,"保存并连接","",ApplyServer,"primary"),28,403,150,44);
-            Place(ButtonFor(netBox,"测试延迟","",PingServer,"subtle"),191,403,140,44);
-            serverResult=Caption(netBox,"",14,false,true);
-            preferRelay=Check(netBox,"连接时优先使用 TCP 中转",454,cfg.PreferRelay,v=>cfg.PreferRelay=v);
-            lanSwitch=Check(netBox,"启用局域网发现与连接",454,cfg.LanEnabled,v=>
+            Place(ButtonFor(netBox,"保存并连接","",ApplyServer,"primary"),18,293,126,37);
+            Place(ButtonFor(netBox,"测试延迟","",PingServer,"subtle"),154,293,108,37);
+            serverResult=Caption(netBox,"",13,false,true);
+            preferRelay=Check(netBox,"连接时优先使用 TCP 中转",346,cfg.PreferRelay,v=>cfg.PreferRelay=v);
+            lanSwitch=Check(netBox,"启用局域网发现与连接",346,cfg.LanEnabled,v=>
             {
                 cfg.LanEnabled=v;
                 ApplyLanMode();
@@ -304,26 +332,26 @@ namespace WaterTubeDesktop
             });
             tips.SetToolTip(lanSwitch,"同一网络的两台电脑都要开启。发现使用 UDP 8788，共享期间另用 TCP 8789");
             tips.SetToolTip(preferRelay,"仅用于支持 TCP 中转的服务器。未勾选时优先尝试 P2P 直连");
+            Place(lanSwitch,274,346,255,30);
             access=Sheet(page[3],"共享权限");
-            control=Check(access,"允许操作键盘和鼠标",84,cfg.AllowControl,v=>cfg.AllowControl=v);
-            files=Check(access,"允许接收文件",138,cfg.AllowFiles,v=>cfg.AllowFiles=v);
-            handoff=Check(access,"允许接力，每次重新确认",192,cfg.AllowRelay,v=>{cfg.AllowRelay=v;PublishHostSettings();});
+            control=Check(access,"允许操作键盘和鼠标",48,cfg.AllowControl,v=>cfg.AllowControl=v);
+            files=Check(access,"允许接收文件",86,cfg.AllowFiles,v=>cfg.AllowFiles=v);
+            handoff=Check(access,"允许接力，每次重新确认",124,cfg.AllowRelay,v=>{cfg.AllowRelay=v;PublishHostSettings();});
             pinPreference=ButtonFor(access,"","",()=>PasswordMenu(pinPreference),"subtle");
-            Place(pinPreference,28,240,264,42);
-            Place(Caption(access,"即使免密码，仍需在本机确认每次连接。",13,false,true),28,285,290,39);
-            Place(ButtonFor(access,"打开收件目录","\uE8B7",OpenDownloads,"subtle"),28,334,164,42);
+            Place(Caption(access,"免密码时，仍需在本机确认每次连接。",12,false,true),18,213,239,37);
+            Place(ButtonFor(access,"打开收件目录","\uE8B7",OpenDownloads,"subtle"),18,262,148,36);
             options=Sheet(page[3],"应用偏好");
-            Check(options,"最小化时收起到托盘",72,cfg.MinimizeToTray,v=>cfg.MinimizeToTray=v);
-            Check(options,"点关闭按钮时在托盘后台运行",113,cfg.CloseToTray,v=>cfg.CloseToTray=v);
-            Check(options,"开机时启动水管远控",154,!preview&&IsAutoStartEnabled(),SetAutoStart);
-            Check(options,"启动时检查新版本",195,cfg.AutoCheckUpdate,v=>cfg.AutoCheckUpdate=v);
-            Place(Caption(options,"WaterTube Remote     "+AppVersion,16,true,false,"Segoe UI"),28,243,284,34);
-            Place(ButtonFor(options,"检查更新","",CheckUpdate,"subtle"),28,288,122,42);
-            Place(ButtonFor(options,"版本发布页","\uE8A7",()=>Process.Start("https://github.com/Watertube-bilibili/watertube-remote/releases")),159,288,150,42);
-            Place(ButtonFor(options,"本机 CMD","",()=>LocalTerminal(false),"subtle"),28,344,122,42);
-            Place(ButtonFor(options,"本机 PowerShell","",()=>LocalTerminal(true),"subtle"),159,344,150,42);
-            Place(ButtonFor(options,"退出应用","",ExitApplication,"subtle"),28,400,122,42);
-            Place(ButtonFor(options,"预览远控窗口","\uE7F4",()=>new RemoteViewerForm(this,"demo","离线预览",NativeHostEngine.GetMonitorsList(),null,true).Show(),"subtle"),159,400,150,42);
+            Check(options,"最小化时收起到托盘",48,cfg.MinimizeToTray,v=>cfg.MinimizeToTray=v);
+            Check(options,"点关闭按钮时在托盘后台运行",86,cfg.CloseToTray,v=>cfg.CloseToTray=v);
+            Check(options,"开机时启动水管远控",124,!preview&&IsAutoStartEnabled(),SetAutoStart);
+            Check(options,"启动时检查新版本",162,cfg.AutoCheckUpdate,v=>cfg.AutoCheckUpdate=v);
+            Place(Caption(options,"WaterTube Remote     "+AppVersion,14,true),18,207,239,28);
+            preferences[0]=ButtonFor(options,"检查更新","",CheckUpdate,"subtle");
+            preferences[1]=ButtonFor(options,"版本发布页","\uE8A7",()=>Process.Start("https://github.com/Watertube-bilibili/watertube-remote/releases"));
+            preferences[2]=ButtonFor(options,"本机 CMD","",()=>LocalTerminal(false),"subtle");
+            preferences[3]=ButtonFor(options,"本机 PowerShell","",()=>LocalTerminal(true),"subtle");
+            preferences[4]=ButtonFor(options,"退出应用","",ExitApplication,"subtle");
+            preferences[5]=ButtonFor(options,"预览远控窗口","\uE7F4",()=>new RemoteViewerForm(this,"demo","离线预览",NativeHostEngine.GetMonitorsList(),null,true).Show(),"subtle");
         }
 
 
@@ -518,13 +546,14 @@ namespace WaterTubeDesktop
             pause.Visible=hosting;
             pause.Text=hosting&&active.Paused?"继续":"暂停";
             pause.Glyph=hosting&&active.Paused?"\uE768":"\uE769";
+            pinLabel.Text=hosting?"共享状态   ·   "+active.Route:"临时密码";
             pass.Text=hosting?(active.Paused?"已暂停":"共享中"):OptionalPin?(skipNext?"下次免密码":"已关闭"):!sharing?"••••••":pin;
             pinPreference.Text="临时密码    "+(skipNext?"下次免密码":cfg.PinOff?"已关闭":"已开启")+"    ▾";
             pinMode.Text=OptionalPin?"启用密码":"密码选项  ▾";
             manual.Enabled=!Busy;
             pinMode.Enabled=pinPreference.Enabled=!Busy;
             bool deviceCodes=network.Listening || registered;
-            if(hosting) localStatus.Text="正在向 "+active.Name+" 共享  ·  "+active.Route;
+            if(hosting) localStatus.Text="对方  "+active.Name;
             else if(!sharing) localStatus.Text=cfg.CustomWsUrl.Length==0 && !network.Discovering?
                 "开启后可使用上方的「网页配对」":"开启后，对方可用设备码请求连接";
             else if(deviceCodes) localStatus.Text=network.Listening?
@@ -555,43 +584,54 @@ namespace WaterTubeDesktop
             if(layoutSize==ClientSize && layoutTab==tab && layoutHosting==hosting) return;
             layoutSize=ClientSize;layoutTab=tab;layoutHosting=hosting;
             int w=(int)Math.Round(ClientSize.Width/Ink.Scale),h=(int)Math.Round(ClientSize.Height/Ink.Scale);
-            // Spread the transition from compact to regular margins across 84px.
-            int margins=44+Math.Min(28,Math.Max(0,w-984)/3);
-            int full=Math.Min(1080,w-188-margins);
-            int left=188+(w-188-full)/2;
-            int top=Math.Min(154,Math.Max(0,(h-760)/3));
-            int room=Math.Min(780,h-top-130);
-            int col=(full-20)/2;
-            int col2=full-col-20;
-            Place(rail,0,0,188,h);Place(toTray,14,h-173,160,42);Place(theme,14,h-118,160,42);Place(version,31,h-65,146,30);
-            Place(header,left,top+18,full,56);Place(title,0,0,250,56);
-            Place(manual,full-356,8,121,40);Place(status,full-223,8,171,40);Place(header.Controls["full"],full-40,8,40,40);
-            Place(feedback,left,top+room+91,full,34);
-            foreach(var p in page) Place(p,left,top+90,full,room);
-            int boxHeight=Math.Min(394,room-116);
-            Place(identity,0,0,col,boxHeight);Place(remote,col+20,0,col2,boxHeight);
-            Place(localName,29,53,col-138,27);
-            Place(deviceId,25,123,col-79,48);Place(copy,col-64,127,40,40);
-            Place(pass,27,217,col-181,41);Place(rotate,col-166,216,40,40);Place(pinMode,col-126,216,104,40);
-            Place(share,28,boxHeight-103,col-56-(hosting?114:0),46);
-            Place(pause,col-132,boxHeight-103,104,46);
-            Place(localStatus,28,boxHeight-51,col-50,35);
-            Place(target,28,106,col2-56,48); Place(secret,28,201,col2-56,48);
-            Place(connect,28,boxHeight-103,col2-56,46);
-            Place(policy,28,boxHeight-51,col2-49,35);
-            Place(relay,col2-126,19,105,38);
-            int dy=tab==1?0:boxHeight+18,dh=tab==1?room-278:room-dy;
+            const int railWidth=146,gap=12;
+            int margins=28+Math.Min(36,Math.Max(0,w-CompactWorkspace.Width)/6);
+            int full=Math.Min(980,w-railWidth-margins);
+            int left=railWidth+(w-railWidth-full)/2;
+            int top=Math.Max(0,(h-704)/3);
+            int room=Math.Min(750,h-top-88);
+            int col=(full-gap)/2;
+            int col2=full-col-gap;
+            rail.SetBounds(0,0,P(railWidth),ClientSize.Height);
+            Place(toTray,10,h-144,126,37);Place(theme,10,h-102,126,37);
+            Place(version,14,h-55,130,20);Place(fontCredit,14,h-34,130,20);
+            header.SetBounds(P(left),P(top+10),P(full),P(40));Place(title,0,0,178,40);
+            Place(manual,full-300,3,106,34);Place(status,full-186,3,146,34);Place(header.Controls["full"],full-34,3,34,34);
+            Place(feedback,left,top+room+62,full,24);
+            foreach(var p in page) p.SetBounds(P(left),P(top+60),P(full),P(room));
+            // Leave enough vertical space for two complete device rows at minimum height.
+            int boxHeight=Math.Min(310,room-120);
+            Place(identity,0,0,col,boxHeight);Place(remote,col+gap,0,col2,boxHeight);
+            Place(localName,99,13,col-167,26);
+            Place(deviceId,15,78,col-76,39);Place(copy,col-51,80,34,34);
+            Place(pass,17,146,col-163,38);Place(rotate,col-145,148,34,34);Place(pinMode,col-110,148,96,34);
+            Place(share,18,boxHeight-83,col-36-(hosting?88:0),38);
+            Place(pause,col-98,boxHeight-83,80,38);
+            Place(localStatus,18,boxHeight-43,col-34,38);
+            Place(target,18,79,col2-36,37); Place(secret,18,147,col2-36,37);
+            Place(connect,18,boxHeight-83,col2-36,38);
+            Place(policy,18,boxHeight-43,col2-34,38);
+            Place(relay,col2-102,9,88,32);
+            int dy=tab==1?0:boxHeight+gap,dh=tab==1?room-202:room-dy;
             Place(devices,0,dy,full,dh);
-            Place(peerTitle,25,14,155,31); Place(refresh,145,12,34,34);
-            Place(more,full-132,12,112,34);
-            Place(list,21,54,full-42,Math.Max(34,dh-68));Place(empty,25,43,full-50,dh-52);
-            Place(approval,25,0,full-315,dh);Place(accept,full-265,(dh-44)/2,140,44);Place(deny,full-110,(dh-44)/2,85,44);
-            Place(wake,0,room-260,full,260); Place(saved,28,171,full-56,72);
-            Place(netBox,0,0,full,Math.Min(room,555));
-            int networkRow=Math.Min(470,room-38);
-            Place(preferRelay,29,networkRow,300,32);Place(lanSwitch,342,networkRow,315,32);
-            Place(ws,28,149,full-56,46);Place(token,28,247,full-56,46);Place(fingerprint,28,334,full-56,46);Place(serverResult,351,403,full-381,44);
-            Place(access,0,0,col,Math.Min(470,room));Place(options,col+20,0,col2,Math.Min(470,room));
+            Place(peerTitle,17,8,105,28);Place(refresh,122,7,30,30);
+            Place(more,full-113,7,98,30);
+            int rows=Math.Max(1,P(dh-50)/list.ItemHeight);
+            list.SetBounds(P(16),P(40),P(full-32),rows*list.ItemHeight);
+            Place(empty,18,39,full-36,dh-49);
+            Place(approval,18,0,full-240,dh);Place(accept,full-212,(dh-38)/2,116,38);Place(deny,full-88,(dh-38)/2,70,38);
+            int nameWidth=(full-200)/2;
+            Place(wake,0,room-190,full,190);
+            saved.SetBounds(P(18),P(120),P(full-36),2*saved.ItemHeight);
+            Place(wolName,18,71,nameWidth,36);Place(macLabel,30+nameWidth,45,165,23);
+            Place(wolMac,30+nameWidth,71,full-nameWidth-178,36);Place(wakeButton,full-136,71,118,36);
+            Place(netBox,0,0,full,Math.Min(room,400));
+            Place(ws,18,100,full-36,36);Place(token,18,170,full-36,36);Place(fingerprint,18,240,full-36,36);Place(serverResult,274,293,full-292,37);
+            Place(access,0,0,col,Math.Min(400,room));Place(options,col+gap,0,col2,Math.Min(400,room));
+            Place(pinPreference,18,172,col-36,36);
+            int buttonWidth=(col2-74)/2;
+            for(int i=0;i<preferences.Length;i++)
+                Place(preferences[i],i%2==0?18:26+buttonWidth,246+i/2*46,i%2==0?buttonWidth:col2-44-buttonWidth,36);
         }
 
         public void RenderPreviewSnapshots(string dir)
@@ -606,7 +646,7 @@ namespace WaterTubeDesktop
             Show();
             for(int index=0;index<7;index++)
             {
-                ClientSize=index==2?new Size(928,616):index==6?new Size(1920,1080):new Size(1120,704);
+                ClientSize=index==2?CompactWorkspace:index==6?new Size(1920,1080):DefaultWorkspace;
                 cfg.Theme=index==1?"twilight":"pearl";
                 sharing=index==1;
                 ChangePage(index>=3 && index<=5 ? index-2 : 0);

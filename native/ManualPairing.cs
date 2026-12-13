@@ -69,7 +69,7 @@ namespace WaterTubeDesktop
             {
                 var heading=new Label {Text="粘贴对方生成的邀请",Font=Ink.Face(19,true)};
                 var help=new Label {Text="邀请以 WT1. 开头。仅与可信设备交换，配对码包含网络地址。"};
-                var box=new TextBox {Multiline=true,MaxLength=180000,ScrollBars=ScrollBars.Vertical,Font=Ink.Face(13,false,"Consolas"),BackColor=Ink.Canvas,ForeColor=Ink.Text};
+                var box=new TextBox {Multiline=true,MaxLength=180000,ScrollBars=ScrollBars.Vertical,Font=Ink.Face(13,false),BackColor=Ink.Canvas,ForeColor=Ink.Text};
                 var note=new Label {Text="通过 STUN 尝试直连。收到连接请求后仍需本机允许。",ForeColor=Ink.Muted};
                 popup.Controls.AddRange(new Control[]{heading,help,box,note});
                 Place(heading,24,20,500,34);Place(help,24,60,502,41);Place(box,24,102,500,123);Place(note,24,237,502,40);

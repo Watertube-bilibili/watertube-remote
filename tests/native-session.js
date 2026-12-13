@@ -15,7 +15,7 @@ const { stagePeerRuntime } = require('../scripts/peer-runtime');
 
 async function exercise(dir) {
   const exe = path.join(dir, 'NativeSession.exe');
-  const sources = ['DesktopCapture.cs', 'IncomingFiles.cs', 'DesktopConfig.cs', 'PeerTransport.cs', 'SignalSocket.cs'];
+  const sources = ['DesktopCapture.cs', 'AppFonts.cs', 'IncomingFiles.cs', 'DesktopConfig.cs', 'PeerTransport.cs', 'SignalSocket.cs'];
   compile(exe, [...sources.map(file => path.join(nativeDir, file)), path.join(__dirname, 'NativeSession.cs')], [
     '/target:exe', '/main:NativeSession', '/r:System.Security.dll', '/r:System.Web.Extensions.dll'
   ]);

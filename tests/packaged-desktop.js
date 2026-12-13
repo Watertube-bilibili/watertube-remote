@@ -29,8 +29,9 @@ function packageFiles(dir) {
 
 function checkPreviews(dir) {
   const layouts = {
-    normal: [1120, 704], dark: [1120, 704], compact: [928, 616], devices: [1120, 704],
-    network: [1120, 704], settings: [1120, 704], full: [1920, 1080]
+    normal: [840, 544], dark: [840, 544], compact: [736, 484], devices: [840, 544],
+    network: [840, 544], settings: [840, 544], full: [1920, 1080],
+      stream: [612, 414], 'stream-join': [612, 414]
   };
   const images = new Set();
   for (const [name, dimensions] of Object.entries(layouts)) {
@@ -133,7 +134,7 @@ function verify(dir) {
   for (const root of [env.LOCALAPPDATA, env.APPDATA]) {
     assert(!fs.existsSync(path.join(root, 'WaterTubeRemote')), 'Preview created a per-user app profile');
   }
-  console.log('[packaged-desktop] ' + entries.length + ' matching files, upgrade checks, self-test, 7 offscreen previews, clean profile');
+  console.log('[packaged-desktop] ' + entries.length + ' matching files, upgrade checks, self-test, 9 offscreen previews, clean profile');
 }
 
 if (process.platform !== 'win32') {

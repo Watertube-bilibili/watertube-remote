@@ -1,5 +1,19 @@
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  src: local("HarmonyOS Sans SC"), local("HarmonyOS_Sans_SC"), local("鸿蒙黑体"),
+       url("./fonts/HarmonyOS_Sans_SC_Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  src: local("HarmonyOS Sans SC Bold"), local("HarmonyOS_Sans_SC_Bold"),
+       url("./fonts/HarmonyOS_Sans_SC_Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-family: "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   color-scheme: light;
   --bg: #f3f6fb; --card: #fff; --ink: #112545; --muted: #506683; --line: #d9e3f5;
   --field: #f8faff; --blue: #195cdd; --soft: #e5efff; --soft-line: #cbdffc;
@@ -18,7 +32,7 @@ h1, h2, p, fieldset { margin: 0 }
 h1 { font-size: 26px; line-height: 1.4 }
 h2 { font-size: 19px }
 small { font-size: 12px; font-weight: 500; color: var(--muted); display: block }
-button, input, select, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent }
+button, input, textarea, select, a { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent }
 button, a {
   background: none; text-decoration: none; display: inline-flex; cursor: pointer; align-items: center;
   justify-content: center; gap: 10px; border: 0; border-radius: 11px; padding: 0 12px;
@@ -38,6 +52,10 @@ nav .selected, [aria-pressed=true] { color: var(--blue); background: var(--soft)
 #theme { margin-top: auto; color: var(--blue) }
 #platform { margin: 16px 0 0 18px }
 main { width: min(100%, 1070px); margin: auto auto 0; align-self: start; padding: 30px clamp(24px, 3.3vw, 52px) 36px; margin-block: 0 }
+#font-notice { margin-top: 8px; font-size: 13px; color: var(--muted) }
+#font-notice summary { width: fit-content; margin: auto; padding: 12px 0; cursor: pointer }
+#font-notice summary:hover { color: var(--blue) }
+#font-license { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 78ch; margin: auto }
 header, .heading, #status { display: flex; align-items: center; gap: 12px }
 header { margin: 0 4px 22px }
 #status { margin-left: auto; font-size: 14px; gap: 8px; color: var(--muted) }
@@ -100,7 +118,7 @@ dialog::backdrop { background: #05153775 }
 #manual svg:first-child { color: white; background: var(--button); border-radius: 12px; width: 40px; height: 40px; padding: 7px }
 #manual svg:last-child { margin-left: auto }
 #manual small { margin-top: 2px; font-size: 13px }
-#pairing textarea { display: block; resize: vertical; padding: 10px; border-radius: 8px; width: 100%; border: 1px solid var(--line); background: var(--field); font: 14px/1.45 monospace; color: var(--ink) }
+#pairing textarea { display: block; resize: vertical; padding: 10px; border-radius: 8px; width: 100%; border: 1px solid var(--line); background: var(--field); font-size: 14px; line-height: 1.45; color: var(--ink) }
 #pairing .primary, #copy, #pairing p, #pairing .check { margin-top: 12px }
 #manual-note:empty { display: none }
 fieldset { border: 0; padding: 0; margin-top: 17px; min-width: 0 }

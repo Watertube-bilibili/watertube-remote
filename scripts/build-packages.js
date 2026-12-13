@@ -26,7 +26,13 @@ function copy(src, dest) {
   fs.copyFileSync(src, dest);
 }
 
+const { fontFiles } = require('./controller-assets');
+function stageFonts(dest) {
+  for (const name of fontFiles) copy(path.join(root, 'public', name), path.join(dest, name));
+}
+
 function stageWeb(dest) {
+  stageFonts(dest);
   for (const item of ['index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/native-peer.js']) {
     copy(path.join(root, 'public', item), path.join(dest, item));
   }
@@ -60,6 +66,7 @@ function packageWindows(stage) {
   for (const item of ['README.md', 'DESIGN.md', 'PRODUCT.md', 'deploy/SETUP.md', 'icon.svg']) {
     copy(path.join(root, item), path.join(payload, item));
   }
+  stageFonts(payload);
   stagePeerRuntime(payload);
   zipFolder(payload, path.join(stage, winZip));
 
@@ -67,7 +74,7 @@ function packageWindows(stage) {
   const files = fs.readdirSync(payload, { recursive: true })
     .filter(item => fs.statSync(path.join(payload, item)).isFile());
   fs.writeFileSync(manifest, files.join('\n') + '\n');
-  const installerSource = [path.join(nativeDir, 'SetupInstaller.cs')];
+  const installerSource = ['SetupInstaller.cs', 'AppFonts.cs'].map(name => path.join(nativeDir, name));
   const commonFlags = [
     '/target:winexe', '/win32icon:' + icoFile,
     '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', '/r:Microsoft.CSharp.dll'

@@ -98,9 +98,55 @@ namespace WaterTubeDesktop
             Console.WriteLine("[native-ui] dropdown clicks, cancel, quick enable, busy gate and two restarts passed");
         }
 
+        static void VerifyWorkspaceFit()
+        {
+            var screens=new[]{new Size(800,556),new Size(1024,728),new Size(1366,720),new Size(1920,1040),new Size(3840,2080)};
+            foreach(var screen in screens)
+            foreach(int dpi in new[]{96,120,144,192})
+            {
+                var frame=new Size(16*dpi/96,39*dpi/96);
+                float scale;
+                var client=InitialWorkspace(screen,frame,dpi,out scale);
+                Require(client.Width+frame.Width<=screen.Width*.9 && client.Height+frame.Height<=screen.Height*.9,
+                    "Window fills working area at "+screen+" / "+dpi);
+                Require(client.Width>=Math.Round(CompactWorkspace.Width*scale) &&
+                    client.Height>=Math.Round(CompactWorkspace.Height*scale),"Client smaller than compact layout");
+            }
+        }
+
+        static void VerifyControlBounds(Control container)
+        {
+            foreach(Control c in container.Controls)
+            {
+                if(!c.Visible) continue;
+                if(c is Label || c is ActionButton || c is CheckBox || c is TextBox || c is ListBox)
+                    Require(c.Font.Name==AppFonts.FamilyName,"Wrong UI font on "+c.GetType().Name+" "+c.Text);
+                if(c is Label && c.Text.Length>0)
+                    Require(c.GetPreferredSize(new Size(c.Width,0)).Height<=c.Height,"Label clipped: "+c.Text);
+                Require(c.Width>0 && c.Height>0 && container.ClientRectangle.Contains(c.Bounds),
+                    "Clipped "+c.GetType().Name+" "+c.Text+" "+c.Bounds+" in "+container.ClientRectangle);
+                foreach(Control sibling in container.Controls)
+                    Require(c==sibling || !sibling.Visible || !c.Bounds.IntersectsWith(sibling.Bounds),
+                        "Overlapping controls: "+c.Text+" "+c.Bounds+" and "+sibling.Text+" "+sibling.Bounds);
+                if(c is ActionButton && c.Text.Length>0)
+                {
+                    var button=(ActionButton)c;
+                    int prefix=button.Glyph.Length==0?0:P(button.Mode=="nav"?40:25);
+                    int textWidth=TextRenderer.MeasureText(c.Text,c.Font,new Size(int.MaxValue,int.MaxValue),
+                        TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine).Width;
+                    Require(prefix+textWidth<=c.Width,"Button text clipped: "+c.Text);
+                }
+                VerifyControlBounds(c);
+            }
+        }
+
         void VerifyStableLayout()
         {
             Require(preview,"Layout test requires preview mode");
+            Require(IsHandleCreated && !Visible,"Expected a hidden UI dispatcher");
+            VerifyWorkspaceFit();
+            Require(ClientSize==new Size(840,544) && CompactWorkspace==new Size(736,484),
+                "Initial workspace dimensions changed");
             MinimumSize=Size.Empty;
             ShowInTaskbar=false;
             FormBorderStyle=FormBorderStyle.None;
@@ -108,12 +154,24 @@ namespace WaterTubeDesktop
             Location=new Point(-8000,-8000);
             SimulateOpen(this);
             list.CreateControl();
-            for(int w=980; w<=1100; ++w)
+            foreach(var size in new[]{DefaultWorkspace,CompactWorkspace,new Size(1920,1080)})
+            {
+                ClientSize=size;
+                for(int i=0;i<page.Length;i++)
+                {
+                    ChangePage(i);
+                    Require(streamButton.Visible && streamButton.Enabled && streamButton.Text=="局域网串流" &&
+                        streamButton.Name=="lanStream" && streamButton.Parent==rail,"Missing stream entry");
+                    VerifyControlBounds(this);
+                }
+            }
+            ChangePage(0);
+            for(int w=CompactWorkspace.Width; w<=1100; ++w)
             {
                 int previousWidth=header.Width;
                 int previousLeft=header.Left;
-                ClientSize=new Size(w,704);
-                if(w==980)continue;
+                ClientSize=new Size(w,CompactWorkspace.Height);
+                if(w==CompactWorkspace.Width)continue;
                 Require(header.Width>=previousWidth && header.Width<=previousWidth+1 &&
                     Math.Abs(header.Left-previousLeft)<=1,"Layout jumped at width "+w);
             }
@@ -145,14 +203,23 @@ namespace WaterTubeDesktop
             Require(devices.Parent==page[1] && !more.Visible && wake.Visible,"Bad devices page");
             ChangePage(0);
             Require(devices.Parent==page[0] && more.Visible && list.Visible,"Bad devices return");
+            ClientSize=CompactWorkspace;
+            Require(list.Height>=2*list.ItemHeight && list.Height%list.ItemHeight==0,"Compact device list cut off a row");
             active=new Session { Host=true,Asked=true };
-            RefreshState();
+            ShowApproval(new string('测',32),true);
             Require(!list.Visible && !empty.Visible && accept.Visible && !more.Visible,"Approval overlapped the device list");
+            VerifyControlBounds(this);
+            active.Approved=true;
+            active.Name=new string('测',32);
+            active.Route="TCP 中转";
+            RefreshState();
+            Require(share.Visible && pause.Visible,"Missing controls during sharing");
+            VerifyControlBounds(this);
             active=null;
             RefreshState();
             Require(list.Visible && more.Visible && !accept.Visible,"Device list hidden after decline");
             Hide();
-            Console.WriteLine("[native-ui] 121 resize widths, 60 identical heartbeats, scroll, tabs and approval layout passed");
+            Console.WriteLine("[native-ui] 20 screen/DPI combinations, 365 resize widths, all tabs, stream entry, scroll and approval layout passed");
         }
 
         public static void RegressionUi()

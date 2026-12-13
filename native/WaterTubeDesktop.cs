@@ -67,6 +67,7 @@ namespace WaterTubeDesktop
                 using (var f = new WaterTubeMainForm(AppDomain.CurrentDomain.BaseDirectory, true))
                 {
                     f.RenderPreviewSnapshots(previewDir);
+                    LanStreamWindow.Render(previewDir);
                 }
                 return 0;
             }

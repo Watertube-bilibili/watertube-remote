@@ -132,7 +132,7 @@ namespace WaterTubeDesktop
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Color.Transparent;
             Cursor = Cursors.Hand;
-            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+            Font = AppFonts.Create(9.5f, FontStyle.Bold);
             MouseEnter += (s, e) => { _hover = true; Invalidate(); };
             MouseLeave += (s, e) => { _hover = false; _down = false; Invalidate(); };
             MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) { _down = true; Invalidate(); } };
@@ -245,7 +245,7 @@ namespace WaterTubeDesktop
             _route = new Label
             {
                 Text = "  ≡  协商中",
-                Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold),
+                Font = AppFonts.Create(9f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 61, 163),
                 BackColor = Color.Transparent,
                 AutoSize = false,
@@ -269,7 +269,7 @@ namespace WaterTubeDesktop
             _relayBadgeLbl = new Label
             {
                 Text = "第 1 棒",
-                Font = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold),
+                Font = AppFonts.Create(8f, FontStyle.Bold),
                 ForeColor = Color.White,
                 BackColor = Color.FromArgb(22, 93, 255),
                 TextAlign = ContentAlignment.MiddleCenter,
@@ -281,7 +281,7 @@ namespace WaterTubeDesktop
             _telemetryLbl = new Label
             {
                 Text = "等待画面",
-                Font = new Font("Consolas", 8.5f),
+                Font = AppFonts.Create(8.5f),
                 ForeColor = Color.FromArgb(30, 41, 59),
                 BackColor = Color.Transparent,
                 Size = new Size(188, 48),
@@ -290,7 +290,7 @@ namespace WaterTubeDesktop
             };
 
             int x = 336;
-            _qualityBtn = new GlassButton { Text = "画质 原画", Location = new Point(x, 8), Size = new Size(88, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
+            _qualityBtn = new GlassButton { Text = "画质 原画", Location = new Point(x, 8), Size = new Size(88, 32), Kind = GlassBtnKind.Subtle, Font = AppFonts.Create(8.5f, FontStyle.Bold) };
             _qualityBtn.Click += (s, e) =>
             {
                 var menu=new PopupMenu();
@@ -312,23 +312,23 @@ namespace WaterTubeDesktop
             keyboard.Click+=(s,e)=>_viewer.KeyboardMenu(keyboard);
             _tip.SetToolTip(keyboard,"键盘、文字和快捷键");
             x+=50;
-            var relayBtn = new GlassButton { Text = "接力", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
+            var relayBtn = new GlassButton { Text = "接力", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Subtle, Font = AppFonts.Create(8.5f, FontStyle.Bold) };
             relayBtn.Click += (s, e) => _viewer.OpenRelayDialog();
             x += 64;
 
-            var ctrlBtn = new GlassButton { Text = "调控", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
+            var ctrlBtn = new GlassButton { Text = "调控", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Subtle, Font = AppFonts.Create(8.5f, FontStyle.Bold) };
             ctrlBtn.Click += (s, e) => _viewer.OpenControlMenu(ctrlBtn);
             x += 64;
 
-            filesBtn = new GlassButton { Text = "发文件", Location = new Point(x, 8), Size = new Size(80, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
+            filesBtn = new GlassButton { Text = "发文件", Location = new Point(x, 8), Size = new Size(80, 32), Kind = GlassBtnKind.Subtle, Font = AppFonts.Create(8.5f, FontStyle.Bold) };
             filesBtn.Click += (s, e) => _viewer.OpenToolsWindow();
             x += 86;
 
-            var fsBtn = new GlassButton { Text = "全屏", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Subtle, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
+            var fsBtn = new GlassButton { Text = "全屏", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Subtle, Font = AppFonts.Create(8.5f, FontStyle.Bold) };
             fsBtn.Click += (s, e) => _viewer.ToggleFullscreen();
             x += 64;
 
-            var discBtn = new GlassButton { Text = "断开", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Danger, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
+            var discBtn = new GlassButton { Text = "断开", Location = new Point(x, 8), Size = new Size(58, 32), Kind = GlassBtnKind.Danger, Font = AppFonts.Create(8.5f, FontStyle.Bold) };
             discBtn.Click += (s, e) => _viewer.Close();
 
             Controls.AddRange(new Control[] { _route, _relayBadgeLbl, _telemetryLbl, _qualityBtn, keyboard, relayBtn, ctrlBtn, filesBtn, fsBtn, discBtn });
@@ -696,8 +696,8 @@ namespace WaterTubeDesktop
                     for (int y = 72; y < 720; y += 72) g.DrawLine(pen, 0, y, 1280, y);
                 }
                 GlassGfx.PaintGlassSurface(g, new RectangleF(180, 110, 920, 480), 22f, true, 640, true, 2);
-                using (var label=new Font("Microsoft YaHei UI",16f,FontStyle.Bold))
-                using (var hint=new Font("Microsoft YaHei UI",12f))
+                using (var label=AppFonts.Create(16f,FontStyle.Bold))
+                using (var hint=AppFonts.Create(12f))
                 {
                     g.DrawString("水管远控   ·   离线预览",label,Brushes.White,218,154);
                     g.DrawString("拖动顶部工具栏调整位置，按 F11 切换全屏。",hint,Brushes.LightSkyBlue,220,221);
@@ -781,7 +781,7 @@ namespace WaterTubeDesktop
             {
                 if (_currentFrame == null)
                 {
-                    using (var font = new Font("Microsoft YaHei UI", 12f))
+                    using (var font = AppFonts.Create(12f))
                         e.Graphics.DrawString("正在等待被控端桌面首帧画面…", font, Brushes.LightSteelBlue, 40, 100);
                     return;
                 }
@@ -859,7 +859,7 @@ namespace WaterTubeDesktop
                 }
                 if (sb.Length == 0) sb.Append("第 1 棒 · 当前控制端");
 
-                var chainLbl = new Label { Text = sb.ToString(), Location = new Point(18, 16), Size = new Size(420, 42), Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold) };
+                var chainLbl = new Label { Text = sb.ToString(), Location = new Point(18, 16), Size = new Size(420, 42), Font = AppFonts.Create(9.5f, FontStyle.Bold) };
                 var targetBox = new TextBox { Location = new Point(18, 72), Width = 240, Text = "" };
                 var sendPeerBtn = new Button { Text = "递给指定设备码", Location = new Point(268, 70), Size = new Size(168, 28) };
                 sendPeerBtn.Click += (s, e) =>
@@ -879,7 +879,7 @@ namespace WaterTubeDesktop
                 };
 
                 var genBatonBtn = new Button { Text = "生成一次性 6 位接力棒码", Location = new Point(18, 118), Size = new Size(200, 32) };
-                var batonLbl = new Label { Text = string.IsNullOrEmpty(_lastBatonCode) ? "尚未生成" : _lastBatonCode, Location = new Point(230, 122), Size = new Size(200, 26), Font = new Font("Consolas", 12f, FontStyle.Bold), ForeColor = Color.FromArgb(0, 61, 163) };
+                var batonLbl = new Label { Text = string.IsNullOrEmpty(_lastBatonCode) ? "尚未生成" : _lastBatonCode, Location = new Point(230, 122), Size = new Size(200, 26), Font = AppFonts.Create(12f, FontStyle.Bold), ForeColor = Color.FromArgb(0, 61, 163) };
                 _main.RelayBatonHook = (code) => { _lastBatonCode = code; if (!dlg.IsDisposed) dlg.BeginInvoke((Action)(() => { batonLbl.Text = code; try { Clipboard.SetText(code); } catch { } })); };
                 genBatonBtn.Click += (s, e) =>
                 {

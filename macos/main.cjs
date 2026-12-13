@@ -8,7 +8,9 @@ const { pinned } = require('./package.json');
 
 const types = new Map([
   ['index.html', 'text/html'], ['icon.svg', 'image/svg+xml'], ['manifest.webmanifest', 'application/manifest+json'],
-  ['styles.css', 'text/css'], ['js/app.js', 'application/javascript'], ['js/native-peer.js', 'application/javascript']
+  ['styles.css', 'text/css'], ['js/app.js', 'application/javascript'], ['js/native-peer.js', 'application/javascript'],
+  ['fonts/HarmonyOS_Sans_SC_Regular.ttf', 'font/ttf'], ['fonts/HarmonyOS_Sans_SC_Bold.ttf', 'font/ttf'],
+  ['fonts/LICENSE.txt', 'text/plain']
 ]);
 const origin = 'watertube://controller/';
 protocol.registerSchemesAsPrivileged([
@@ -24,8 +26,9 @@ function configure(ses) {
     if (!request.url.startsWith(origin) || request.method !== 'GET' || !types.has(name)) {
       return new Response(null, { status: 403 });
     }
+    const mime = types.get(name);
     return new Response(fs.readFileSync(path.join(__dirname, 'public', name)), {
-      headers: { 'Content-Type': types.get(name) + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff' }
+      headers: { 'Content-Type': mime === 'font/ttf' ? mime : mime + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff' }
     });
   });
   ses.webRequest.onBeforeRequest((details, callback) => {

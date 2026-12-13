@@ -1,6 +1,6 @@
-# 水管远控 · WaterTube Remote 1.3.3
+# 水管远控 · WaterTube Remote 1.4.0
 
-**1.3.3 稳定性更新**　修复快速重连、切屏后误点、文件发送卡住和部分手机键盘松键丢失。Windows 保留关闭到托盘与最小化到托盘功能。升级前请右键托盘图标，选「退出水管远控」。便携版解压到原目录即可保留 `data` 里的设备码和设置。
+**1.4.0**　Windows 新增独立的「局域网串流」。主窗默认缩至 840 × 544，支持小屏和高 DPI。各端应用界面采用鸿蒙黑体。Windows 升级前请右键托盘图标，选「退出水管远控」。便携版解压到原目录即可保留 data 里的设备码和设置。
 
 从 Windows、Mac、Android 或浏览器连接一台有人确认的 Windows 电脑。Windows 主界面用 WinForms 实现，双击即可启动。默认关闭共享、远端键鼠、文件接收和接力。
 
@@ -10,15 +10,31 @@
 
 | 平台 | 发行文件 | 可以做什么 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
-| macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
-| Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-Android.apk) | 控制 Windows，建议使用新版 Android System WebView |
-| Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |
-| 自建服务 | [服务端 ZIP](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.3.3/WaterTube-Server-Standalone.zip) | Node.js 20+，含信令、可选 TCP 中转和部署脚本 |
+| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网串流、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
+| macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
+| Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-Android.apk) | 控制 Windows，建议使用新版 Android System WebView |
+| Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |
+| 自建服务 | [服务端 ZIP](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.4.0/WaterTube-Server-Standalone.zip) | Node.js 20+，含信令、可选 TCP 中转和部署脚本 |
 
 Windows 需要 .NET Framework 4.8 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。便携版请完整解压再运行 `WaterTubeRemote.exe`。Windows 应用未做代码签名。Mac 包没有 Apple Developer ID 签名或公证，系统可能限制首次运行。Android 包已签名。可对照发行页 `SHA256SUMS.txt` 检查下载内容。
 
 **从 1.2 升级**　请让两端和自建服务器同时升级到 1.3。旧的远程 `ws://` 地址和旧版控制权限不会自动生效。此次发布面向 Windows x64，不提供 Win7 包。公开下载不含共享服务器账号、地址或令牌。
+
+## 两台 Windows 电脑之间串流
+
+1. 在发送端关闭常规共享，打开左侧「局域网串流 → 发送画面」。确认本机网络和屏幕，选分辨率上限、目标帧率与画质。点击「生成串流码」才会临时监听所选局域网地址。仅在可信网络中使用，Windows 可能会询问网络权限。
+2. 点击「复制串流码」，私下交给观看端。另一台电脑打开「局域网串流 → 接收画面」，粘贴整段 `WTL1-` 串流码并点「连接并观看」。两台设备须能在同一 IPv4 私网子网直接通信，访客网络隔离会阻断连接。无需开启常规局域网发现。
+3. 发送端核对请求地址和共享的屏幕，点「允许观看」。一次性串流码有效期 2 分钟，确认限时 30 秒。串流会显示整个屏幕及通知。发送端可暂停、恢复或停止。观看端双击或按 F11 切换全屏，按 Esc 还原。关闭任一串流窗口会结束本次连接。
+
+默认 1080p、120 FPS、均衡。建议先用有线千兆网络。带宽不足时先试 720p、60 FPS、流畅。设置可选 30、60、90、120、144、165、240 FPS，实际更新率受屏幕刷新、采集、编码、网络和解码限制。面板显示每秒处理的变化帧数及图像载荷速率。静止时降至 0 FPS 属于正常行为。回执耗时含传输与解码，不能代表屏幕到屏幕的延迟。
+
+这条链路只传画面，不传声音、键鼠、文件或剪贴板。串流协议、变化检测、分区调度、流量控制和观看器在本项目中独立实现，使用 Windows 自带的 GDI、GDI+ JPEG、.NET Framework 和 TLS。未引入 Moonlight、Sunshine 或第三方串流引擎。普通远控仍沿用原有的 WebRTC 组件。
+
+## 鸿蒙黑体
+
+本软件使用 HarmonyOS Sans SC，字体版权归华为及相应权利人所有。常规和粗体文件随软件按原样分发，受[字体许可](https://github.com/Watertube-bilibili/watertube-remote/blob/main/public/fonts/LICENSE.txt)约束。包内保留许可原文。
+
+Windows 安装器检测到已有该字体族时跳过安装，缺少时默认仅为当前用户安装。若注册受限，程序可读取随附字体。便携版无需安装字体，请保留 fonts 目录。网页、Android 和 macOS 使用本地字体或随包字体。系统窗口标题、系统菜单与图标由平台绘制。
 
 ## 第一次连接
 

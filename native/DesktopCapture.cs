@@ -274,8 +274,8 @@ namespace WaterTubeDesktop
         {
             using (var image=new Bitmap(960,540))
             using (var g=Graphics.FromImage(image))
-            using (var title=new Font("Microsoft YaHei UI",24f,FontStyle.Bold))
-            using (var detail=new Font("Microsoft YaHei UI",13f))
+            using (var title=AppFonts.Create(24f,FontStyle.Bold))
+            using (var detail=AppFonts.Create(13f))
             using (var centered=new StringFormat {Alignment=StringAlignment.Center})
             using (var output=new MemoryStream())
             {

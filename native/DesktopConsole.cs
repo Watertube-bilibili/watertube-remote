@@ -21,8 +21,8 @@ namespace WaterTubeDesktop
                 Font=Ink.Face(14),ClientSize=new Size(P(630),P(446))};
             window.MinimumSize=new Size(P(520),P(360));
             var body=new TextBox { Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BorderStyle=BorderStyle.None,
-                BackColor=Ink.Sheet,ForeColor=Ink.Text,Font=Ink.Face(15,false,"Consolas"),AccessibleName="命令结果" };
-            var field=new TextBox {MaxLength=64,BorderStyle=BorderStyle.FixedSingle,Font=Ink.Face(17,false,"Consolas"),
+                BackColor=Ink.Sheet,ForeColor=Ink.Text,Font=Ink.Face(15,false),AccessibleName="命令结果" };
+            var field=new TextBox {MaxLength=64,BorderStyle=BorderStyle.FixedSingle,Font=Ink.Face(17,false),
                 ForeColor=Ink.Text,BackColor=Ink.Sheet,AccessibleName="输入水管命令"};
             var hint=new Label {Text="仅执行水管内置命令    ↑ ↓ 历史记录    Enter 执行    Esc 关闭",ForeColor=Ink.Muted};
             var run=ButtonFor(window,"执行","",()=>{},"primary");

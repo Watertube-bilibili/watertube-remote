@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
+using WaterTubeDesktop;
 
 namespace WaterTubeSetup
 {
@@ -41,7 +42,7 @@ namespace WaterTubeSetup
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.FromArgb(244, 247, 252);
-            Font = new Font("Microsoft YaHei UI", 9.5f);
+            Font = AppFonts.Create(9.5f);
 
             var headerPanel = new Panel
             {
@@ -53,15 +54,16 @@ namespace WaterTubeSetup
             var title = new Label
             {
                 Text = "水管远控    WaterTube Remote",
-                Font = new Font("Microsoft YaHei UI", 14f, FontStyle.Bold),
+                Font = AppFonts.Create(14f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(11, 19, 36),
                 Location = new Point(24, 14),
                 AutoSize = true
             };
             var subtitle = new Label
             {
-                Text = "Windows x64     /     v" + Program.Version + "     /     WebRTC 直连与中继",
-                Font = new Font("Microsoft YaHei UI", 9f),
+                Text = "Windows x64    /    v" + Program.Version + "    /    使用 HarmonyOS Sans" +
+                    (AppFonts.SystemInstalled ? "" : "（将为当前用户安装）"),
+                Font = AppFonts.Create(9f),
                 ForeColor = Color.FromArgb(71, 85, 105),
                 Location = new Point(26, 44),
                 AutoSize = true
@@ -73,7 +75,7 @@ namespace WaterTubeSetup
             {
                 Text = "选择安装目录：",
                 ForeColor = Color.FromArgb(11, 19, 36),
-                Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold),
+                Font = AppFonts.Create(9.5f, FontStyle.Bold),
                 Location = new Point(24, 96),
                 AutoSize = true
             };
@@ -102,7 +104,7 @@ namespace WaterTubeSetup
             {
                 Location = new Point(24, 158),
                 Size = new Size(512, 22),
-                Font = new Font("Microsoft YaHei UI", 8.5f),
+                Font = AppFonts.Create(8.5f),
                 ForeColor = Color.FromArgb(71, 85, 105)
             };
 
@@ -136,7 +138,7 @@ namespace WaterTubeSetup
                 Text = vcReady ? "准备就绪" : "运行前请先安装 Microsoft Visual C++ x64 运行库。",
                 Location = new Point(24, 264),
                 Size = new Size(386, 26),
-                Font = new Font("Microsoft YaHei UI", 9f),
+                Font = AppFonts.Create(9f),
                 ForeColor = Color.FromArgb(51, 65, 85)
             };
 
@@ -162,7 +164,7 @@ namespace WaterTubeSetup
                 BackColor = Color.FromArgb(0, 88, 214),
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold),
+                Font = AppFonts.Create(10f, FontStyle.Bold),
                 Location = new Point(406, 324),
                 Size = new Size(130, 38),
                 Cursor = Cursors.Hand
@@ -243,7 +245,9 @@ namespace WaterTubeSetup
 
             try
             {
-                targetDir = Program.PerformInstall(targetDir, _desktopCheck.Checked, _startMenuCheck.Checked, false);
+                string fontWarning;
+                targetDir = Program.PerformInstall(targetDir, _desktopCheck.Checked, _startMenuCheck.Checked, false,
+                    out fontWarning);
                 _bar.Value = 100;
                 _statusLabel.Text = "安装完成！";
                 if (_launchCheck.Checked)
@@ -254,7 +258,9 @@ namespace WaterTubeSetup
                         Process.Start(new ProcessStartInfo { FileName = exe, WorkingDirectory = targetDir });
                     }
                 }
-                MessageBox.Show("WaterTube Remote 已安装至：\n" + targetDir, "安装完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("WaterTube Remote 已安装至：\n" + targetDir +
+                    (fontWarning == null ? "" : "\n\n" + fontWarning),
+                    "安装完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 Close();
             }
             catch (Exception ex)
@@ -314,12 +320,16 @@ namespace WaterTubeSetup
                 if (extractOnly && (string.IsNullOrWhiteSpace(customDir) || shortcuts)) return 2;
                 try
                 {
-                    PerformInstall(customDir ?? GetSmartDefaultInstallDir(), shortcuts, shortcuts, extractOnly);
+                    string fontWarning;
+                    PerformInstall(customDir ?? GetSmartDefaultInstallDir(), shortcuts, shortcuts, extractOnly,
+                        out fontWarning);
+                    if (fontWarning != null) Console.Error.WriteLine(fontWarning);
                     return 0;
                 }
                 catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
             }
 
+            AppFonts.Initialize(ReadPreviewFont);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new InstallerForm());
@@ -337,7 +347,7 @@ namespace WaterTubeSetup
             return root;
         }
 
-        static void CheckLocalPath(string path)
+        internal static void CheckLocalPath(string path)
         {
             if ((Directory.Exists(path) || File.Exists(path)) &&
                 (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
@@ -360,6 +370,22 @@ namespace WaterTubeSetup
             var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(name);
             if (stream == null) throw new InvalidDataException("缺少安装资源 " + name);
             return stream;
+        }
+
+        internal static byte[] ReadPreviewFont(string name)
+        {
+            using (var zip = new ZipArchive(Resource("Payload.zip"), ZipArchiveMode.Read))
+            {
+                var entry = zip.GetEntry("fonts/" + name);
+                if (entry == null || entry.Length > 16 * 1024 * 1024)
+                    throw new InvalidDataException("安装包缺少有效的字体文件。");
+                using (var input = entry.Open())
+                using (var data = new MemoryStream((int)entry.Length))
+                {
+                    input.CopyTo(data);
+                    return data.ToArray();
+                }
+            }
         }
 
         public static long GetPayloadSize()
@@ -473,8 +499,10 @@ namespace WaterTubeSetup
             return upgrade;
         }
 
-        public static string PerformInstall(string directory, bool desktop, bool start, bool extractOnly)
+        public static string PerformInstall(string directory, bool desktop, bool start, bool extractOnly,
+            out string fontWarning)
         {
+            fontWarning = null;
             string root = NormalizeRoot(directory);
             bool upgrade = InstallFiles(root, extractOnly);
             if (extractOnly) return root;
@@ -504,6 +532,7 @@ namespace WaterTubeSetup
                 reg.SetValue("NoModify", 1);
                 reg.SetValue("NoRepair", 1);
             }
+            fontWarning = UserFonts.Install(root);
             return root;
         }
 
@@ -545,6 +574,85 @@ namespace WaterTubeSetup
             shortcut.Description = "水管远控 · WaterTube Remote";
             shortcut.Save();
         }
+    }
+
+    // Only a completed GUI or silent install reaches this code. The user owns
+    // these copies independently of the application and its uninstaller.
+    internal static class UserFonts
+    {
+        const string FontKey = @"Software\Microsoft\Windows NT\CurrentVersion\Fonts";
+        static readonly string[] Entries = {
+            AppFonts.Preferred + " (TrueType)", AppFonts.Preferred + " Bold (TrueType)"
+        };
+
+        internal static string Install(string root)
+        {
+            try
+            {
+                if (AppFonts.SystemInstalled) return null;
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrEmpty(local)) throw new IOException("找不到当前用户的字体目录。");
+                string folder = Path.Combine(local, "Microsoft", "Windows", "Fonts");
+                using (var key = Registry.CurrentUser.CreateSubKey(FontKey))
+                {
+                    Write(root, folder,
+                        name => Array.Exists(key.GetValueNames(),
+                            value => string.Equals(value, name, StringComparison.OrdinalIgnoreCase)),
+                        (name, path) => key.SetValue(name, path, RegistryValueKind.String));
+                }
+                int regular = AddFontResourceExW(Path.Combine(folder, AppFonts.Regular), 0, IntPtr.Zero);
+                int bold = AddFontResourceExW(Path.Combine(folder, AppFonts.Bold), 0, IntPtr.Zero);
+                SendNotifyMessageW(new IntPtr(0xffff), 0x001D, IntPtr.Zero, IntPtr.Zero); // WM_FONTCHANGE
+                if (regular == 0 || bold == 0)
+                    return "当前用户的 HarmonyOS Sans 字体可能需重新登录后生效。水管远控可使用内置字体。";
+                return null;
+            }
+            catch (Exception error)
+            {
+                return "未能为当前用户安装 HarmonyOS Sans，水管远控将使用内置字体。\n" + error.Message;
+            }
+        }
+
+        internal static void Write(string root, string folder, Func<string, bool> exists,
+            Action<string, string> register)
+        {
+            foreach (string entry in Entries)
+                if (exists(entry)) throw new IOException("已保留现有字体注册项。");
+
+            Program.CheckLocalPath(folder);
+            var files = new[] { AppFonts.Regular, AppFonts.Bold, AppFonts.License };
+            var paths = new string[files.Length];
+            var copies = new byte[files.Length][];
+            // Verify both weights and the original license before making any changes.
+            for (int i = 0; i < files.Length; ++i)
+            {
+                string name = files[i];
+                string source = Program.PayloadPath(root, Path.Combine("fonts", name));
+                paths[i] = Program.PayloadPath(folder,
+                    name == AppFonts.License ? "HarmonyOS_Sans_SC_WaterTube_LICENSE.txt" : name);
+                if (Directory.Exists(paths[i])) throw new IOException("字体文件与已有目录重名。");
+                if (File.Exists(paths[i])) AppFonts.Verify(name, File.ReadAllBytes(paths[i]));
+                else copies[i] = AppFonts.Verify(name, File.ReadAllBytes(source));
+            }
+
+            Directory.CreateDirectory(folder);
+            for (int i = files.Length - 1; i >= 0; --i)
+            {
+                if (copies[i] == null) continue;
+                using (var output = new FileStream(paths[i], FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    output.Write(copies[i], 0, copies[i].Length);
+            }
+            for (int i = 0; i < Entries.Length; ++i)
+            {
+                if (exists(Entries[i])) throw new IOException("已保留现有字体注册项。");
+                register(Entries[i], paths[i]);
+            }
+        }
+
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern int AddFontResourceExW(string path, uint flags, IntPtr reserved);
+        [DllImport("user32.dll", ExactSpelling = true)]
+        static extern bool SendNotifyMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     }
 
     // Never remove the selected folder recursively. Only remove files listed in

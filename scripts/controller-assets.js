@@ -5,7 +5,10 @@ const fs = require('node:fs');
 const { isIPv4 } = require('node:net');
 const path = require('node:path');
 
-const files = ['index.html', 'styles.css', 'icon.svg', 'manifest.webmanifest', 'js/app.js', 'js/native-peer.js'];
+const fontFiles = Object.freeze([
+  'fonts/HarmonyOS_Sans_SC_Regular.ttf', 'fonts/HarmonyOS_Sans_SC_Bold.ttf', 'fonts/LICENSE.txt'
+]);
+const files = ['index.html', 'styles.css', 'icon.svg', 'manifest.webmanifest', 'js/app.js', 'js/native-peer.js', ...fontFiles];
 const root = path.resolve(__dirname, '..');
 
 function privateEndpoint() {
@@ -36,10 +39,10 @@ function stageController(dest) {
   const connect = pin ? pin.origin : 'wss:';
   const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
     "connect-src 'self' " + connect + "; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'";
-  fs.mkdirSync(path.join(dest, 'js'), { recursive: true });
   for (const name of files) {
     const source = path.join(root, 'public', name);
     const target = path.join(dest, name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     if (name !== 'index.html') { fs.copyFileSync(source, target); continue; }
     const html = fs.readFileSync(source, 'utf8');
     if (!html.includes('native-peer.js')) throw new Error('Missing native WebRTC controller');
@@ -54,4 +57,4 @@ if (require.main === module) {
   const pin = stageController(process.argv[2]);
   process.stdout.write(JSON.stringify(pin && { endpoint: pin.endpoint, sha256: pin.sha256 }));
 }
-module.exports = { stageController };
+module.exports = { stageController, fontFiles };

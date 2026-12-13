@@ -15,7 +15,7 @@ const WEB_TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json', '.webp': 'image/webp'
+  '.webmanifest': 'application/manifest+json', '.webp': 'image/webp', '.ttf': 'font/ttf'
 };
 
 function handleHttp(req, res, publicDir, tokenRequired, tcpRelay) {
@@ -40,13 +40,14 @@ function handleHttp(req, res, publicDir, tokenRequired, tcpRelay) {
   // makes every request appear to be from localhost.
   if (urlPath.startsWith('/api/') || !publicDir) return fail(404);
   const name = urlPath === '/' ? 'index.html' : urlPath.slice(1);
-  const mime = WEB_TYPES[path.extname(name).toLowerCase()];
+  const mime = name === 'fonts/LICENSE.txt' ? 'text/plain; charset=utf-8' : WEB_TYPES[path.extname(name).toLowerCase()];
   if (!mime || !/^[a-z0-9_./-]+$/i.test(name)) return fail(404);
   fs.realpath(path.resolve(publicDir, name), (err, file) => {
     if (err || !file.startsWith(publicDir + path.sep)) return fail(404);
     const stream = fs.createReadStream(file);
     stream.on('error', () => res.headersSent ? res.destroy() : fail(404));
     stream.once('open', () => {
+      if (mime === 'font/ttf') res.setHeader('Cache-Control', 'public, max-age=86400');
       res.writeHead(200, { 'Content-Type': mime });
       stream.pipe(res);
     });

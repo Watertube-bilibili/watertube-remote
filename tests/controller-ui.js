@@ -11,7 +11,7 @@ const app = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8')
 const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
 require('../public/js/native-peer');
 
-async function controller(t, decode = async () => ({ width: 160, height: 90 })) {
+async function controller(t, decode = async () => ({ width: 160, height: 90 }), loadAsset) {
   const nodes = new Map();
   const $ = id => nodes.get(id);
   class Node {
@@ -93,7 +93,8 @@ async function controller(t, decode = async () => ({ width: 160, height: 90 })) 
     WaterTubeTouch, WaterTubeNativePeer: Peer, createImageBitmap: decode
   });
   vm.runInNewContext(app, {
-    window, document, navigator: { userAgent: 'Android' }, location: { protocol: 'file:' },
+    window, document, navigator: { userAgent: 'Android' }, location: { protocol: loadAsset ? 'watertube:' : 'file:' },
+    fetch: loadAsset,
     WebSocket, URL, Blob, Option: Node, performance, matchMedia: () => ({ matches: true }),
     setTimeout, clearTimeout, setInterval, clearInterval, createImageBitmap: window.createImageBitmap
   });
@@ -112,6 +113,36 @@ async function controller(t, decode = async () => ({ width: 160, height: 90 })) 
   }
   return { $, hidden, window, connect, peer: await connect(), quality: name => qualities.find(p => p.dataset.quality === name).click() };
 }
+
+test('font terms open offline, retry a failed read and omit only the original NUL padding', async t => {
+  const terms = fs.readFileSync(path.join(__dirname, '../public/fonts/LICENSE.txt'), 'utf8');
+  const requests = [];
+  const { $ } = await controller(t, undefined, async url => {
+    requests.push(url);
+    return { ok: requests.length > 1, text: async () => terms };
+  });
+  const notice = $('font-notice');
+  assert.equal(requests.length, 0);
+  notice.open = true;
+  await notice.fire('toggle');
+  assert.match($('font-license').textContent, /重试/);
+  notice.open = false;
+  await notice.fire('toggle');
+  notice.open = true;
+  await notice.fire('toggle');
+  assert.equal($('font-license').textContent, terms.replace(/\0+$/, ''));
+  assert.match($('font-license').textContent, /HarmonyOS Sans Fonts License Agreement/);
+  await notice.fire('toggle');
+  assert.deepEqual(requests, ['./fonts/LICENSE.txt', './fonts/LICENSE.txt']);
+});
+
+test('file-based controller exposes the adjacent license without fetching a file URL', async t => {
+  const { $ } = await controller(t);
+  $('font-notice').open = true;
+  await $('font-notice').fire('toggle');
+  assert.equal($('font-file').hidden, false);
+  assert.match(html, /id="font-file" href="\.\/fonts\/LICENSE\.txt"/);
+});
 
 test('a release after Meta or IME takeover is delivered exactly once, never to a new session', async t => {
   const { $, peer, connect } = await controller(t);

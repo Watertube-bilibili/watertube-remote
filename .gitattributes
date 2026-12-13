@@ -3,3 +3,5 @@
 *.swift text eol=lf
 *.java text eol=lf
 *.xml text eol=lf
+*.ttf binary
+public/fonts/LICENSE.txt -text

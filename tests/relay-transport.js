@@ -37,7 +37,7 @@ async function main() {
       turnHost: '', turnSecret: '', stunUrl: '', certFile, keyFile
     });
     const exe = path.join(dir, 'RelaySmoke.exe');
-    const sources = ['DesktopCapture.cs', 'IncomingFiles.cs', 'DesktopConfig.cs', 'PeerTransport.cs', 'RelayTransport.cs', 'SignalSocket.cs'];
+    const sources = ['DesktopCapture.cs', 'AppFonts.cs', 'IncomingFiles.cs', 'DesktopConfig.cs', 'PeerTransport.cs', 'RelayTransport.cs', 'SignalSocket.cs'];
     compile(exe, [...sources.map(file => path.join(nativeDir, file)), path.join(__dirname, 'RelaySmoke.cs')], [
       '/target:exe', '/main:RelaySmoke', '/r:System.Security.dll', '/r:System.Web.Extensions.dll'
     ]);

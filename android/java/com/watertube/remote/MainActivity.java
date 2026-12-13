@@ -31,7 +31,7 @@ public final class MainActivity extends Activity {
     private WebView webView;
     private ValueCallback<Uri[]> pendingFile;
 
-    // Resolve only the six packaged resources. No JavaScript-to-Java bridge,
+    // Resolve only the listed packaged resources. No JavaScript-to-Java bridge,
     // external navigation, file access or platform permission prompts.
     private final class PackagedAssets extends WebViewClient {
         private WebResourceResponse blocked() {
@@ -57,10 +57,13 @@ public final class MainActivity extends Activity {
                 case "manifest.webmanifest": mime = "application/manifest+json"; break;
                 case "js/app.js":
                 case "js/native-peer.js": mime = "application/javascript"; break;
+                case "fonts/HarmonyOS_Sans_SC_Regular.ttf":
+                case "fonts/HarmonyOS_Sans_SC_Bold.ttf": mime = "font/ttf"; break;
+                case "fonts/LICENSE.txt": mime = "text/plain"; break;
                 default: return blocked();
             }
             try {
-                return new WebResourceResponse(mime, "UTF-8", 200, "OK",
+                return new WebResourceResponse(mime, "font/ttf".equals(mime) ? null : "UTF-8", 200, "OK",
                     Collections.singletonMap("X-Content-Type-Options", "nosniff"), getAssets().open("public/" + name));
             } catch (IOException ignored) {
                 return blocked();

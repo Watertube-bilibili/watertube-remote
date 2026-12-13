@@ -26,6 +26,11 @@ MAC = {"WaterTube-Remote-macOS-arm64.zip": 0x0100000C, "WaterTube-Remote-macOS-x
 FILES = sorted([SETUP, PORTABLE, WEB, SERVER, ANDROID, *MAC])
 SUMS = "SHA256SUMS.txt"
 ASSETS = {"index.html", "styles.css", "icon.svg", "manifest.webmanifest", "js/app.js", "js/native-peer.js"}
+FONTS = {
+    "fonts/HarmonyOS_Sans_SC_Regular.ttf": "297b088424be212207df2ce8b98e335468b782aa6b96832af0b8b773d711e2b1",
+    "fonts/HarmonyOS_Sans_SC_Bold.ttf": "43a424b85e47fb53a17b3b32026a71801f86f8e022ca6798d186b47d39fa5f01",
+    "fonts/LICENSE.txt": "b2ffec0e6269ee41c3b5fc0345ab37600b46d66ebea6c9c58ff37f517bdfa164",
+}
 DOCS = {"README.md", "DESIGN.md", "PRODUCT.md", "deploy/SETUP.md", "icon.svg"}
 SERVER_FILES = DOCS | {
     "deploy/install-server.sh", "deploy/install-nat.sh", "deploy/compose.yaml", "deploy/Caddyfile",
@@ -50,6 +55,12 @@ def public_bytes(data, label):
                           raw, re.I), f"{label}: private endpoint or credential marker")
 
 
+def check_fonts(z, prefix):
+    for name, digest in FONTS.items():
+        require(hashlib.sha256(z.read(prefix + name)).hexdigest() == digest, f"Unrecognized font resource: {name}")
+    return {prefix + name for name in FONTS}
+
+
 def check_assets(z, prefix, wrapped=False):
     for name in sorted(ASSETS):
         expected = (ROOT / "public" / name).read_bytes()
@@ -58,7 +69,7 @@ def check_assets(z, prefix, wrapped=False):
             expected = expected.replace(b"<head>", b"<head>" + CSP, 1)
         require(z.read(prefix + name) == expected, f"{prefix + name}: differs from public source")
         public_bytes(expected, name)
-    return {prefix + name for name in ASSETS}
+    return {prefix + name for name in ASSETS} | check_fonts(z, prefix)
 
 
 def check_sources(z, names):
@@ -90,7 +101,7 @@ def check_portable(z):
     notices = {"LICENSE", "SOURCE.txt", "libjuice.txt", "libsrtp.txt", "OpenSSL.txt", "usrsctp.txt"}
     for name in notices:
         public_bytes(z.read("licenses/libdatachannel/" + name), name)
-    return DOCS | {"WaterTubeRemote.exe", "datachannel.dll", "assets/icon.ico"} | {
+    return DOCS | check_fonts(z, "") | {"WaterTubeRemote.exe", "datachannel.dll", "assets/icon.ico"} | {
         "licenses/libdatachannel/" + name for name in notices
     }
 
