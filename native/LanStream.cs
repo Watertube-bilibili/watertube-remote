@@ -87,12 +87,14 @@ namespace WaterTubeDesktop
         const int PinSize=16,ProofSize=12;
         public readonly IPEndPoint EndPoint;
         public readonly bool Legacy;
+        public readonly bool Gamepad;
+        public int Capabilities {get{return Legacy?0:LanMedia.Supported|(Gamepad?LanMedia.Pad:0);}}
         readonly byte[] pin=new byte[PinSize];
         readonly byte[] proof=new byte[ProofSize];
 
-        public LanInvite(IPEndPoint endPoint,X509Certificate cert)
+        public LanInvite(IPEndPoint endPoint,X509Certificate cert,bool gamepad=false)
         {
-            EndPoint=endPoint;
+            EndPoint=endPoint;Gamepad=gamepad;
             using(var sha=SHA256.Create()) Buffer.BlockCopy(sha.ComputeHash(cert.GetRawCertData()),0,pin,0,pin.Length);
             using(var rng=RandomNumberGenerator.Create()) rng.GetBytes(proof);
         }
@@ -103,13 +105,14 @@ namespace WaterTubeDesktop
             data[4]=(byte)(EndPoint.Port>>8);data[5]=(byte)EndPoint.Port;
             Buffer.BlockCopy(pin,0,data,6,PinSize);
             Buffer.BlockCopy(proof,0,data,6+PinSize,ProofSize);
-            return (Legacy?"WTL1-":"WTL2-")+Convert.ToBase64String(data).TrimEnd('=').Replace('+','-').Replace('/','_');
+            return (Legacy?"WTL1-":Gamepad?"WTL3-":"WTL2-")+Convert.ToBase64String(data).TrimEnd('=').Replace('+','-').Replace('/','_');
         }
         public LanInvite(string text)
         {
             text=(text??"").Trim();
             Legacy=text.StartsWith("WTL1-",StringComparison.Ordinal);
-            if(text.Length!=51 || (!Legacy && !text.StartsWith("WTL2-",StringComparison.Ordinal))) throw new FormatException();
+            Gamepad=text.StartsWith("WTL3-",StringComparison.Ordinal);
+            if(text.Length!=51 || (!Legacy && !Gamepad && !text.StartsWith("WTL2-",StringComparison.Ordinal))) throw new FormatException();
             var data=Convert.FromBase64String(text.Substring(5).Replace('-','+').Replace('_','/')+"==");
             if(data.Length!=6+PinSize+ProofSize) throw new FormatException();
             EndPoint=new IPEndPoint(new IPAddress(new byte[]{data[0],data[1],data[2],data[3]}),data[4]*256+data[5]);
@@ -176,6 +179,7 @@ namespace WaterTubeDesktop
         }
         internal void Problem(string reason) {if(OnProblem!=null) OnProblem(reason);}
         public void SendInput(byte[] packet) {var m=Media;if(m!=null && !stopped) m.SendInput(packet);}
+        internal void ResetPad() {var m=Media;if(m!=null && !stopped) m.SendInput(LanMedia.Neutral,true);}
         public void Revoke(int mask) {var m=Media;if(m!=null) m.Revoke(mask);}
         public void Mute(bool value) {var m=Media;if(m!=null) m.Muted=value;}
         internal void Streaming() {if(!stopped && OnStreaming!=null) OnStreaming();}
@@ -188,13 +192,12 @@ namespace WaterTubeDesktop
         public bool Paused { get {var w=wire;return w!=null && w.Paused;} }
         public void SetPaused(bool value) {var w=wire;if(w!=null) w.Paused=value;}
 
-        public void Decide(bool allow) {Decide(allow,false,false);}
-        public void Decide(bool allow,bool sound,bool input)
+        public void Decide(bool allow,bool sound=false,bool input=false,bool pad=false)
         {
             lock(gate)
             {
                 if(!waiting || stopped) return;
-                Granted=allow?Requested&(LanMedia.Runs|(sound?LanMedia.Audio:0)|(input?LanMedia.Input:0)):0;
+                Granted=allow?Requested&(LanMedia.Runs|(sound?LanMedia.Audio:0)|(input?LanMedia.Input:0)|(pad?LanMedia.Pad:0)):0;
                 accepted=allow;waiting=false;response.Set();
             }
         }
@@ -220,7 +223,7 @@ namespace WaterTubeDesktop
                 try { if(!stopped) work(); }
                 catch(EndOfStreamException) {result="本次串流已断开";}
                 catch(TimeoutException) {result="连接超时，请重新发起串流";}
-                catch(FormatException) {result="串流码无效，请复制完整的 WTL2 或 WTL1 串流码";}
+                catch(FormatException) {result="串流码无效，请复制完整的 WTL3、WTL2 或 WTL1 串流码";}
                 catch(AuthenticationException) {result="身份校验失败，请重新获取串流码";}
                 catch(CryptographicException) {result="无法创建本次串流的临时证书";}
                 catch(InvalidOperationException ex) {result=ex.Message;}
@@ -252,12 +255,12 @@ namespace WaterTubeDesktop
             }
         }
 
-        public void Host(LanInterface adapter,LanOptions settings)
+        public void Host(LanInterface adapter,LanOptions settings,bool gamepad=false)
         {
-            Start(()=>Serve(adapter,settings));
+            Start(()=>Serve(adapter,settings,gamepad));
         }
 
-        void Serve(LanInterface adapter,LanOptions settings)
+        void Serve(LanInterface adapter,LanOptions settings,bool gamepad)
         {
             using(var cert=MakeCertificate())
             {
@@ -267,7 +270,7 @@ namespace WaterTubeDesktop
                     listener=new TcpListener(adapter.Address,0);
                     listener.Start(2);
                 }
-                var invite=new LanInvite((IPEndPoint)listener.LocalEndpoint,cert);
+                var invite=new LanInvite((IPEndPoint)listener.LocalEndpoint,cert,gamepad);
                 var expires=Stopwatch.StartNew();
                 OnInvite(invite.Export());
                 int failures=0;
@@ -289,7 +292,7 @@ namespace WaterTubeDesktop
                                 if(verified)
                                 {
                                     Requested=tls.ReadByte();
-                                    verified=Requested>=0 && (Requested&~LanMedia.Supported)==0;
+                                    verified=Requested>=0 && (Requested&~invite.Capabilities)==0;
                                 }
                             }
                             catch(IOException) { }
@@ -364,7 +367,8 @@ namespace WaterTubeDesktop
                     {
                         tls.AuthenticateAsClient("WaterTube Local",null,SslProtocols.Tls12,false);
                         invite.Prove(tls);
-                        if(!invite.Legacy) tls.WriteByte(LanMedia.Supported);
+                        Requested=invite.Capabilities;
+                        if(!invite.Legacy) tls.WriteByte((byte)Requested);
                         socket.ReceiveTimeout=37000;
                         OnNote("等待对方在本机允许，最长 30 秒");
                         int decision=tls.ReadByte();

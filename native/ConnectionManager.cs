@@ -19,6 +19,9 @@ namespace WaterTubeDesktop
             public LanLink Lan;
             public ISessionTransport Peer;
             public string RelayTicket="";
+            public string RelayTarget, OfferedBaton;
+            public DateTime RelayDeadline;
+            public int LateRelayReplies;
             public bool UsingRelay, Manual, AcceptsFiles;
             public volatile FileUpload OutgoingFile;
             public Packet DeferredMonitor;
@@ -53,7 +56,6 @@ namespace WaterTubeDesktop
         DateTime nextAttempt, authDeadline, blocked, lastPong, lastPing;
         int failures;
         public int LastRttMs = -1;
-        public Action<string> RelayBatonHook;
 
         static string Field(Packet packet, string key) { return JsonHelper.Str(packet,key,""); }
         static Packet Body(Packet msg) { object value; return msg.TryGetValue("payload",out value) ? value as Packet : null; }
@@ -141,6 +143,11 @@ namespace WaterTubeDesktop
                 End("连接超时，请检查网络或 TURN 配置",true);
             else if (pending!=null && now>pending.Deadline) Reject("请求超时，请重试");
             if (active!=null && active.Approved) TickFileTransfers(active);
+            if (active!=null && active.RelayTarget!=null && now>=active.RelayDeadline)
+            {
+                active.LateRelayReplies++;
+                FinishRelay("未收到接力回执，无法确认是否送达。");
+            }
             if (active != null && active.Approved && !active.Host)
                 Send(active,"ping",new Packet{{"ts",DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}});
         }
@@ -249,6 +256,29 @@ namespace WaterTubeDesktop
             if (socket != null) socket.Send(msg);
         }
 
+        internal string RequestRelay(RemoteViewerForm viewer,string target)
+        {
+            if (viewer==null || active==null || active.Viewer!=viewer || !active.Approved || active.Host ||
+                active.Manual || active.Lan!=null || !authenticated) return "接力需要通过同一台信令服务器连接。";
+            if (target!=null && !Pairing.IsId(target)) return "请输入 9 位数字设备码。";
+            if (active.RelayTarget!=null) return "正在等待上次接力请求的回执。";
+            // Empty target requests a code. A null session field means no request.
+            active.RelayTarget=target??"";
+            active.RelayDeadline=DateTime.UtcNow.AddSeconds(12);
+            var msg=new Packet{{"type",target==null?"relay-create-baton":"relay-handoff"},{"sessionId",active.Id}};
+            if(target!=null) msg["targetDeviceId"]=target;
+            SendWsJson(msg);
+            return null;
+        }
+
+        void FinishRelay(string message,string code="")
+        {
+            active.RelayTarget=null;
+            var report=active.Viewer.RelayStatus;
+            if(report!=null) report(message,code);
+            else Notice(message);
+        }
+
         void PingServer()
         {
             if (!authenticated) { Notice("请先连接信令服务器"); return; }
@@ -279,6 +309,14 @@ namespace WaterTubeDesktop
             }
             if (!authenticated) return;
             if (diagnostics && type!="pong") return;
+            // This server replies in WebSocket order without request IDs. A late
+            // receipt must not confirm a retry to the same device.
+            if(active!=null && active.LateRelayReplies>0 &&
+                (type=="relay-sent" || type=="relay-baton-created" || type=="relay-error"))
+            {
+                active.LateRelayReplies--;
+                return;
+            }
             switch (type)
             {
                 case "host-registered":
@@ -307,16 +345,32 @@ namespace WaterTubeDesktop
                 case "error": Notice(Field(msg,"error")); break;
                 case "relay-error":
                     if(TakeReply("",true)) Reject(Field(msg,"error"));
+                    else if(active!=null && active.RelayTarget!=null) FinishRelay(Field(msg,"error"));
                     else if(active!=null) Notice(Field(msg,"error"));
                     break;
+                case "relay-sent":
                 case "relay-baton-created":
-                    if (RelayBatonHook != null) RelayBatonHook(Field(msg,"batonCode")); break;
+                    if(active==null || active.RelayTarget==null) break;
+                    string code=Field(msg,"batonCode"), targetId=Field(msg,"targetDeviceId");
+                    bool directed=type=="relay-sent";
+                    if(!System.Text.RegularExpressions.Regex.IsMatch(code,@"\A[A-Z2-9]{6}\z") ||
+                        directed!=Pairing.IsId(targetId) || active.RelayTarget!=targetId) break;
+                    active.OfferedBaton=directed?code:null;
+                    if(directed) FinishRelay("邀请已发给 "+FormatId(targetId)+"，等待对方接手。");
+                    else FinishRelay("接力码已生成，请只发给可信设备。",code);
+                    break;
                 case "relay-offer":
                     if (!Busy && MessageBox.Show(this,CleanName(Field(msg,"fromHostname")) + " 邀请你接手远程会话，是否接受？","接力邀请",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes)
                         Claim(Field(msg,"batonCode"));
                     else SendWsJson(new Packet{{"type","relay-decline"},{"batonCode",Field(msg,"batonCode")}});
                     break;
-                case "relay-declined": Notice("对方拒绝了接力"); break;
+                case "relay-declined":
+                    if(active!=null && active.OfferedBaton==Field(msg,"batonCode"))
+                    {
+                        active.OfferedBaton=null;
+                        if(active.RelayTarget==null) FinishRelay("对方拒绝了接力。");
+                    }
+                    break;
                 case "connect-accepted":
                 case "incoming-session":
                     bool incoming = type == "incoming-session", handoff = JsonHelper.Bool(msg,"isRelayHandoff",false);
@@ -639,8 +693,10 @@ namespace WaterTubeDesktop
 
         public void SendSessionInput(string id,Packet payload)
         {
-            if (active!=null && active.Id==id && active.Approved && !active.Host)
-                Send(active,"native-input",payload);
+            if (active==null || active.Id!=id || !active.Approved || active.Host || active.Viewer==null) return;
+            string kind=Field(payload,"type");
+            if (!active.Viewer.InputReady && kind!="monitor" && kind!="stream-config" && kind!="releaseAll") return;
+            Send(active,"native-input",payload);
         }
 
     }

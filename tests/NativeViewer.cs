@@ -63,8 +63,10 @@ namespace WaterTubeDesktop
                 viewer.SupportsMonitorRevision=true;
                 viewer.SetViewOnly(false);
                 viewer.ClientSize=new Size(800,600);
-                viewer.Frame();
                 var messages=log.Messages;
+                viewer.Down(Keys.A);viewer.Up(Keys.A);
+                Require(messages.Count==0,"Keyboard forwarded before the first frame");
+                viewer.Frame();
                 viewer.Press(MouseButtons.Left,20,20);
                 viewer.Release(MouseButtons.Left,20,20);
                 Require(messages.Count==0,"Black bar click was forwarded to the desktop");
@@ -115,12 +117,20 @@ namespace WaterTubeDesktop
                 viewer.Frame(1);
                 viewer.Frame(2);
                 viewer.Press(MouseButtons.Left,0,100);
-                Require(messages.Count==0,"Wrong-screen clicks after rapid switch");
+                viewer.Down(Keys.A);viewer.Up(Keys.A);
+                foreach(string type in new[]{"combo","text","wheel","move"})
+                    app.SendSessionInput("synthetic",new Packet{{"type",type}});
+                Require(messages.Count==0,"Wrong-screen input after rapid switch");
+                app.SendSessionInput("synthetic",new Packet{{"type","stream-config"}});
+                Require(messages.Count==1,"Quality changes blocked during screen switch");
+                messages.Clear();
                 viewer.Frame(3);
                 viewer.Press(MouseButtons.Left,0,100);
                 viewer.Release(MouseButtons.Left,0,100);
                 Require(messages.Count==2 && JsonHelper.Int(messages[0],"monitor",-1)==1 &&
                     JsonHelper.Dbl(messages[0],"x",-1)==0,"Screen change did not restore fit");
+                viewer.Down(Keys.A);viewer.Up(Keys.A);
+                Require(messages.Count==4 && Field(messages[3],"action")=="up","New frame did not restore keyboard");
 
                 messages.Clear();
                 const Keys view=Keys.Control|Keys.Shift|Keys.V;
@@ -131,6 +141,7 @@ namespace WaterTubeDesktop
                 viewer.Press(MouseButtons.Left,400,300);
                 viewer.Down(Keys.A);
                 viewer.Up(Keys.A);
+                app.SendSessionInput("synthetic",new Packet{{"type","combo"}});
                 Require(messages.Count==1 && Field(messages[0],"type")=="releaseAll","View-only leaked input");
                 viewer.Down(view);
                 viewer.Up(Keys.V);
@@ -149,11 +160,47 @@ namespace WaterTubeDesktop
                 viewer.Up(Keys.F11);
                 Require(viewer.Bounds==initial && !viewer.Visible,"Fullscreen did not restore bounds");
                 VerifyToolbar(viewer);
+                app.CheckViewerRelay(viewer);
                 viewer.Close();
                 Require(viewer.IsDisposed && app.active==null,"Closed viewer kept a session");
                 viewer.PushFrame(new byte[]{1,2,3});
             }
-            Console.WriteLine("[native-viewer] letterbox, edge releases, blur, pan, screen switch, local shortcuts, view-only, HUD and dispose passed");
+            Console.WriteLine("[native-viewer] letterbox, edge releases, blur, pan, screen switch, input gate, relay receipts, local shortcuts, view-only, HUD and dispose passed");
+        }
+
+        void CheckViewerRelay(RemoteViewerForm viewer)
+        {
+            const string targetId="123456789";
+            authenticated=true;
+            lastPing=lastPong=DateTime.UtcNow;
+            string status="",baton="";
+            viewer.RelayStatus=(message,code)=>{status=message;baton=code;};
+            Require(RequestRelay(viewer,"1234")!=null && RequestRelay(viewer,"12345678x")!=null &&
+                active.RelayTarget==null,"Invalid relay destination accepted");
+            var sent=new Packet{{"type","relay-sent"},{"targetDeviceId",targetId},{"batonCode","ABCD23"}};
+            Require(RequestRelay(viewer,targetId)==null && RequestRelay(viewer,null)!=null,"Overlapping relay invites");
+            HandleSignalMessage(new Packet{{"type","relay-sent"},{"targetDeviceId","123456788"},{"batonCode","ABCD23"}});
+            Require(status=="" && active.RelayTarget==targetId,"Wrong relay invitation confirmed");
+            HandleSignalMessage(sent);
+            Require(status.Contains("邀请已发给") && active.RelayTarget==null,"Actual relay receipt missed");
+            HandleSignalMessage(new Packet{{"type","relay-declined"},{"batonCode","ABCD23"}});
+            Require(status.Contains("拒绝"),"Decline did not reach invite dialog");
+            RequestRelay(viewer,targetId);
+            HandleSignalMessage(new Packet{{"type","relay-error"},{"error","目标设备未在线"}});
+            Require(status=="目标设备未在线" && active.RelayTarget==null,"Missing relay error");
+            RequestRelay(viewer,targetId);
+            MaintainConnections(active.RelayDeadline);
+            Require(status.Contains("未收到") && active.RelayTarget==null,"Missing relay timeout");
+            RequestRelay(viewer,targetId);
+            HandleSignalMessage(sent);
+            Require(status.Contains("未收到") && active.RelayTarget==targetId,"Late relay receipt confirmed retry");
+            HandleSignalMessage(sent);
+            Require(status.Contains("邀请已发给") && active.RelayTarget==null,"Retry receipt lost");
+            RequestRelay(viewer,null);
+            HandleSignalMessage(new Packet{{"type","relay-baton-created"},{"batonCode","EFGH45"}});
+            Require(baton=="EFGH45" && active.RelayTarget==null,"Baton code missing");
+            viewer.RelayStatus=null;
+            authenticated=false;
         }
 
         static void VerifyToolbar(RemoteViewerForm viewer)

@@ -20,6 +20,7 @@ function run(dir) {
   check('LanStreamChecks', ['LanFrames', 'LanStream', 'LanWire', 'LanRuns', 'LanMedia'], [
     '/define:LAN_CHECKS', '/r:System.Security.dll'
   ]);
+  check('LanVirtualPadChecks', ['LanVirtualPad'], ['/main:WaterTubeDesktop.LanVirtualPadChecks']);
   check('LanCaptureChecks', ['LanCapture']);
   const payload = path.join(dir, 'Payload.zip');
   const files = ['HarmonyOS_Sans_SC_Regular.ttf', 'HarmonyOS_Sans_SC_Bold.ttf', 'LICENSE.txt'];

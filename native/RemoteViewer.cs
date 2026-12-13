@@ -23,39 +23,6 @@ namespace WaterTubeDesktop
             return path;
         }
 
-        public static void PaintBackdrop(Graphics g, int w, int h, bool dark)
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            Rectangle rc = new Rectangle(0, 0, Math.Max(1, w), Math.Max(1, h));
-            using (var bg = new LinearGradientBrush(rc,
-                dark ? Color.FromArgb(9, 14, 28) : Color.FromArgb(241, 246, 255),
-                dark ? Color.FromArgb(14, 22, 42) : Color.FromArgb(228, 238, 255), 35f))
-            {
-                g.FillRectangle(bg, rc);
-            }
-            // Subtle refractive cobalt / sky ambient orbs
-            DrawGlowOrb(g, -w * 0.10f, -h * 0.14f, w * 0.56f, w * 0.56f,
-                dark ? Color.FromArgb(44, 22, 93, 255) : Color.FromArgb(46, 56, 189, 248));
-            DrawGlowOrb(g, w * 0.62f, h * 0.54f, w * 0.52f, w * 0.52f,
-                dark ? Color.FromArgb(40, 14, 165, 233) : Color.FromArgb(38, 22, 93, 255));
-            DrawGlowOrb(g, w * 0.72f, -h * 0.18f, w * 0.36f, w * 0.36f,
-                dark ? Color.FromArgb(24, 99, 102, 241) : Color.FromArgb(22, 99, 102, 241));
-        }
-
-        private static void DrawGlowOrb(Graphics g, float x, float y, float w, float h, Color centerColor)
-        {
-            using (var p = new GraphicsPath())
-            {
-                p.AddEllipse(x, y, Math.Max(10f, w), Math.Max(10f, h));
-                using (var pgb = new PathGradientBrush(p))
-                {
-                    pgb.CenterColor = centerColor;
-                    pgb.SurroundColors = new[] { Color.FromArgb(0, centerColor) };
-                    g.FillPath(pgb, p);
-                }
-            }
-        }
-
         public static void PaintGlassSurface(Graphics g, RectangleF r, float radius, bool dark, int pointerX, bool hasPointer, int elev = 2)
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -118,12 +85,11 @@ namespace WaterTubeDesktop
         }
     }
 
-    enum GlassBtnKind { Primary, Subtle, Danger }
+    enum GlassBtnKind { Subtle, Danger }
 
     class GlassButton : Control
     {
         public GlassBtnKind Kind { get; set; }
-        public bool Dark { get; set; }
         private bool _hover = false;
         private bool _down = false;
 
@@ -149,13 +115,7 @@ namespace WaterTubeDesktop
             using (var p = GlassGfx.RoundRectPath(rc.X, rc.Y, rc.Width, rc.Height, r))
             {
                 Color c1, c2, fg;
-                if (Kind == GlassBtnKind.Primary)
-                {
-                    c1 = _hover ? Color.FromArgb(37, 110, 255) : Color.FromArgb(22, 93, 255);
-                    c2 = _hover ? Color.FromArgb(14, 145, 233) : Color.FromArgb(3, 105, 200);
-                    fg = Color.White;
-                }
-                else if (Kind == GlassBtnKind.Danger)
+                if (Kind == GlassBtnKind.Danger)
                 {
                     c1 = _hover ? Color.FromArgb(254, 210, 218) : Color.FromArgb(254, 226, 232);
                     c2 = Color.FromArgb(253, 205, 216);
@@ -163,12 +123,12 @@ namespace WaterTubeDesktop
                 }
                 else
                 {
-                    c1 = Dark ? Color.FromArgb(_hover ? 72 : 48, 255, 255, 255) : Color.FromArgb(_hover ? 255 : 225, 255, 255, 255);
-                    c2 = Dark ? Color.FromArgb(_hover ? 52 : 34, 255, 255, 255) : Color.FromArgb(215, 235, 244, 255);
-                    fg = Dark ? Color.FromArgb(238, 245, 255) : Color.FromArgb(15, 23, 42);
+                    c1 = Color.FromArgb(_hover ? 255 : 225, 255, 255, 255);
+                    c2 = Color.FromArgb(215, 235, 244, 255);
+                    fg = Color.FromArgb(15, 23, 42);
                 }
                 using (var br = new LinearGradientBrush(rc, c1, c2, 90f)) g.FillPath(br, p);
-                using (var pen = new Pen(Kind == GlassBtnKind.Primary ? Color.FromArgb(80, 255, 255, 255) : (Dark ? Color.FromArgb(72, 255, 255, 255) : Color.FromArgb(85, 22, 93, 255)), 1f))
+                using (var pen = new Pen(Color.FromArgb(85, 22, 93, 255), 1f))
                 {
                     g.DrawPath(pen, p);
                 }
@@ -435,7 +395,8 @@ namespace WaterTubeDesktop
         private readonly System.Windows.Forms.Timer _statsTimer;
         private readonly System.Windows.Forms.Timer _demoTimer;
         private int _demoTick = 0;
-        private string _lastBatonCode = "";
+        internal Action<string,string> RelayStatus;
+        internal bool InputReady { get {return !_viewOnly && !_isDemo && !IsDisposed && _currentFrame!=null;} }
 
         public RemoteViewerForm(WaterTubeMainForm main, string sessionId, string hostTitle, List<Dictionary<string, object>> monitors, List<Dictionary<string, object>> relayChain, bool isDemo)
         {
@@ -862,48 +823,49 @@ namespace WaterTubeDesktop
                 var chainLbl = new Label { Text = sb.ToString(), Location = new Point(18, 16), Size = new Size(420, 42), Font = AppFonts.Create(9.5f, FontStyle.Bold) };
                 var targetBox = new TextBox { Location = new Point(18, 72), Width = 240, Text = "" };
                 var sendPeerBtn = new Button { Text = "递给指定设备码", Location = new Point(268, 70), Size = new Size(168, 28) };
+                var genBatonBtn = new Button { Text = "生成一次性 6 位接力棒码", Location = new Point(18, 118), Size = new Size(200, 32) };
+                var batonLbl = new Label { Text = "尚未生成", Location = new Point(230, 122), Size = new Size(200, 26), Font = AppFonts.Create(12f, FontStyle.Bold), ForeColor = Color.FromArgb(0, 61, 163) };
+                var status = new Label { Text = "填写对方的 9 位设备码，或生成接力码。", Location = new Point(18, 170), Size = new Size(416, 42) };
+                Action<string> request=targetId=>{
+                    var error=_main.RequestRelay(this,targetId);
+                    if(error!=null) {status.Text=error;return;}
+                    targetBox.Enabled=sendPeerBtn.Enabled=genBatonBtn.Enabled=false;
+                    batonLbl.Text="";
+                    status.Text="等待信令服务器确认…";
+                };
                 sendPeerBtn.Click += (s, e) =>
                 {
                     string tid = targetBox.Text.Replace(" ", "").Trim();
-                    if (string.IsNullOrEmpty(tid)) return;
+                    if (!Pairing.IsId(tid)) {status.Text="请输入 9 位数字设备码。";return;}
                     if (_isDemo)
                     {
                         _relayChain.Add(new Dictionary<string, object> { { "deviceId", tid }, { "hostname", "伙伴 " + tid }, { "hop", _relayChain.Count + 1 } });
                         chainLbl.Text = chainLbl.Text + "  →  第 " + _relayChain.Count + " 棒 伙伴 " + tid;
                     }
-                    else
-                    {
-                        _main.SendWsJson(new Dictionary<string, object> { { "type", "relay-handoff" }, { "sessionId", _sessionId }, { "targetDeviceId", tid } });
-                        MessageBox.Show("已递出接力棒，等待对方接住。", "接力远控");
-                    }
+                    else request(tid);
                 };
-
-                var genBatonBtn = new Button { Text = "生成一次性 6 位接力棒码", Location = new Point(18, 118), Size = new Size(200, 32) };
-                var batonLbl = new Label { Text = string.IsNullOrEmpty(_lastBatonCode) ? "尚未生成" : _lastBatonCode, Location = new Point(230, 122), Size = new Size(200, 26), Font = AppFonts.Create(12f, FontStyle.Bold), ForeColor = Color.FromArgb(0, 61, 163) };
-                _main.RelayBatonHook = (code) => { _lastBatonCode = code; if (!dlg.IsDisposed) dlg.BeginInvoke((Action)(() => { batonLbl.Text = code; try { Clipboard.SetText(code); } catch { } })); };
                 genBatonBtn.Click += (s, e) =>
                 {
-                    if (_isDemo)
-                    {
-                        _lastBatonCode = "WT" + new Random().Next(1000, 9999);
-                        batonLbl.Text = _lastBatonCode + " (演练)";
-                    }
-                    else
-                    {
-                        _main.SendWsJson(new Dictionary<string, object> { { "type", "relay-create-baton" }, { "sessionId", _sessionId } });
-                    }
+                    if (_isDemo) batonLbl.Text = "WT" + new Random().Next(1000, 9999) + " (演练)";
+                    else request(null);
                 };
 
                 var hint = new Label
                 {
                     Text = "接力时当前会话会结束。新设备连接前，需要被控端再次确认。",
-                    Location = new Point(18, 174),
+                    Location = new Point(18, 222),
                     Size = new Size(416, 48),
                     ForeColor = Color.DimGray
                 };
-                dlg.Controls.AddRange(new Control[] { chainLbl, targetBox, sendPeerBtn, genBatonBtn, batonLbl, hint });
-                dlg.ShowDialog(this);
-                _main.RelayBatonHook = null;
+                dlg.Controls.AddRange(new Control[] { chainLbl, targetBox, sendPeerBtn, genBatonBtn, batonLbl, status, hint });
+                RelayStatus=(message,code)=>{
+                    targetBox.Enabled=sendPeerBtn.Enabled=genBatonBtn.Enabled=true;
+                    status.Text=message;
+                    batonLbl.Text=code;
+                    if(code!="") try { Clipboard.SetText(code); } catch { }
+                };
+                try {dlg.ShowDialog(this);}
+                finally {RelayStatus=null;}
             }
         }
     }

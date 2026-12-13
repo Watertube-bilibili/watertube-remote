@@ -15,6 +15,7 @@ import android.text.InputType;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -113,7 +114,7 @@ public final class LanActivity extends Activity implements InputManager.InputDev
         card.addView(text("一次性串流码", 16, INK, true));
         row(card, text("在同一局域网的 Windows 电脑上打开「局域网串流」，选择发送画面并生成串流码。", 13, SUBTLE, false), 8);
         invite = new EditText(this);
-        invite.setHint("WTL2-…"); invite.setTextColor(INK); invite.setHintTextColor(SUBTLE);
+        invite.setHint("WTL3-… 或 WTL2-…"); invite.setTextColor(INK); invite.setHintTextColor(SUBTLE);
         invite.setSingleLine(); invite.setTypeface(regular); invite.setTextSize(15);
         invite.setSaveEnabled(false);
         invite.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -138,11 +139,12 @@ public final class LanActivity extends Activity implements InputManager.InputDev
         main.leftMargin = dp(10);
         actions.addView(start, main);
         row(card, actions, 13);
-        status = text("仅连接可信电脑。需要对方确认，声音和键鼠由电脑端单独授权。", 13, SUBTLE, false);
+        status = text("仅连接可信电脑。声音、键鼠和手柄由电脑端单独授权。", 13, SUBTLE, false);
         row(card, status, 15);
         row(column, card, 22);
         row(column, text("游戏操作", 16, INK, true), 22);
-        row(column, text("左侧控制方向，中间滑动转向，右侧开火和跳跃。点左上角帧率收起工具栏。支持实体键鼠，锁定鼠标后按手机返回键释放。", 14, SUBTLE, false), 6);
+        row(column, text("用 WTL3 串流码连接后，点「手柄」切换屏幕手柄或映射蓝牙、USB 手柄。LT 刹车、RT 油门，上滑加力，松手归零，也可改成直按满力。", 14, SUBTLE, false), 6);
+        row(column, text("键鼠模式下左侧移动，中间滑动转向。返回键释放锁鼠，点左上角帧率收起工具栏。", 14, SUBTLE, false), 6);
         row(column, text("使用 HarmonyOS Sans SC  ·  字体许可见远程连接页面", 11, SUBTLE, false), 22);
         form.addView(column, FILL, WRAP);
         root.addView(form, FILL, FILL);
@@ -167,7 +169,7 @@ public final class LanActivity extends Activity implements InputManager.InputDev
         if (current != null) { disconnect("已取消连接。"); return; }
         Invite code;
         try { code = new Invite(invite.getText().toString().trim()); }
-        catch (IOException invalid) { status.setText("请使用 Windows 1.5 或更新版本的完整 WTL2 串流码。"); return; }
+        catch (IOException invalid) { status.setText("请使用 Windows 端生成的完整 WTL3 或 WTL2 串流码。"); return; }
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(invite.getWindowToken(), 0);
         invite.setEnabled(false); paste.setEnabled(false); paste.setAlpha(.5f);
         start.setText("取消连接"); status.setText("正在核验串流码和发送端证书…");
@@ -180,6 +182,7 @@ public final class LanActivity extends Activity implements InputManager.InputDev
         if (game == null) return;
         current = null;
         game.pad.release();
+        game.gamepad.closeMenu(); game.gamepad.allow(false);
         game.link.close(); game.sound.close();
         game.scene.removeCallbacks(game);
         root.removeView(game.scene);
@@ -208,12 +211,12 @@ public final class LanActivity extends Activity implements InputManager.InputDev
         final FrameLayout scene;
         final LanRenderer picture;
         final LanPad pad;
+        final LanGamepad gamepad;
         final LanSound sound;
         final Button mute, controls, mouse;
         final TextView stats, banner;
         int flags, frames, draws;
         boolean muted, keyboard = true, visible, playbackError, compact;
-        boolean hasFrame;
         long time;
         String resolution;
 
@@ -227,8 +230,10 @@ public final class LanActivity extends Activity implements InputManager.InputDev
             scene.setBackgroundColor(Color.BLACK);
             picture = new LanRenderer(LanActivity.this);
             pad = new LanPad(LanActivity.this, link, picture.area, bold, this::update);
+            gamepad = new LanGamepad(LanActivity.this, link, bold);
             scene.addView(picture, FILL, FILL);
             scene.addView(pad, FILL, FILL);
+            scene.addView(gamepad, FILL, FILL);
             banner = text("正在等待首帧…", 17, WHITE, true);
             banner.setGravity(Gravity.CENTER);
             scene.addView(banner, FILL, FILL);
@@ -240,7 +245,15 @@ public final class LanActivity extends Activity implements InputManager.InputDev
             stats.setGravity(Gravity.CENTER_VERTICAL); stats.setMaxLines(2);
             bar.addView(stats, new LinearLayout.LayoutParams(0, dp(43), 1));
             mute = tool(bar, "静音", () -> { muted = !muted; applySound(); update(); });
-            controls = tool(bar, "直触", () -> { keyboard = !keyboard; pad.game(keyboard); update(); });
+            tool(bar, "手柄", () -> {
+                if ((flags & PAD) != 0) gamepad.menu();
+                else Toast.makeText(LanActivity.this, "请用 WTL3 串流码连接，并在电脑端允许手柄。", Toast.LENGTH_LONG).show();
+            });
+            controls = tool(bar, "直触", () -> {
+                if ((flags & PAD) != 0 && gamepad.overlay) gamepad.toggleOverlay();
+                else { keyboard = !keyboard; pad.game(keyboard); }
+                update();
+            });
             mouse = tool(bar, "锁鼠", () -> {
                 if (pad.hasPointerCapture()) pad.release();
                 else { pad.requestFocus(); pad.requestPointerCapture(); }
@@ -261,7 +274,7 @@ public final class LanActivity extends Activity implements InputManager.InputDev
         private Button tool(LinearLayout bar, String caption, Runnable action) {
             Button button = button(caption, WHITE, 0xff294263, action);
             button.setTextSize(12);
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(49), dp(41));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(46), dp(42));
             p.leftMargin = dp(4); bar.addView(button, p);
             return button;
         }
@@ -270,12 +283,16 @@ public final class LanActivity extends Activity implements InputManager.InputDev
         }
         void applySound() { sound.mute(paused || muted || (flags & AUDIO) == 0); }
         void update() {
-            boolean input = visible && !paused && focused && (flags & INPUT) != 0;
-            pad.allow(input);
-            controls.setEnabled(input); mouse.setEnabled(input);
-            controls.setText(input ? (keyboard ? "直触" : "按键") : "旁观");
+            boolean active = visible && !paused && focused;
+            boolean input = active && (flags & INPUT) != 0;
+            boolean overlay = (flags & PAD) != 0 && gamepad.overlay;
+            gamepad.allow(active && (flags & PAD) != 0);
+            pad.allow(input && !overlay);
+            controls.setEnabled(input); mouse.setEnabled(input && !overlay);
+            controls.setText(overlay || !input ? "键鼠" : keyboard ? "直触" : "按键");
+            controls.setAlpha(input ? 1f : .55f);
             mouse.setText(pad.hasPointerCapture() ? "解锁" : "锁鼠");
-            mouse.setAlpha(input ? 1f : .55f);
+            mouse.setAlpha(mouse.isEnabled() ? 1f : .55f);
             mute.setEnabled(!playbackError && (flags & AUDIO) != 0);
             mute.setText(!mute.isEnabled() ? "无声" : muted ? "出声" : "静音");
             banner.setVisibility(visible ? View.GONE : View.VISIBLE);
@@ -300,18 +317,15 @@ public final class LanActivity extends Activity implements InputManager.InputDev
         }
         @Override public void frame(LanProtocol video) throws IOException {
             picture.apply(video);
-            if (!hasFrame) {
-                hasFrame = true;
-                ui(() -> { visible = true; update(); });
-            }
         }
+        @Override public void ready() { ui(() -> { visible = true; update(); }); }
         @Override public void audio(byte[] bytes) { sound.submit(bytes); }
         @Override public void flags(int value) {
             if ((value & AUDIO) == 0) sound.clear();
             ui(() -> { flags = value; applySound(); update(); });
         }
         @Override public void blank() {
-            hasFrame = false; picture.blank(); sound.clear();
+            picture.blank(); sound.clear();
             ui(() -> { visible = false; banner.setText("电脑已暂停串流"); update(); });
         }
         @Override public void ended(String reason) {
@@ -331,8 +345,12 @@ public final class LanActivity extends Activity implements InputManager.InputDev
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent e) {
-        if (current != null && current.pad.keyEvent(e)) return true;
+        if (current != null && (current.gamepad.key(e) || current.pad.keyEvent(e))) return true;
         return super.dispatchKeyEvent(e);
+    }
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (current != null && current.gamepad.motion(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
     }
     private void back() {
         if (current == null) finish();
@@ -341,10 +359,12 @@ public final class LanActivity extends Activity implements InputManager.InputDev
     }
     @Override public void onBackPressed() { back(); }
     @Override public void onInputDeviceAdded(int id) {}
-    @Override public void onInputDeviceChanged(int id) {}
+    @Override public void onInputDeviceChanged(int id) {
+        if (current != null) current.gamepad.removed(id);
+    }
     @Override public void onInputDeviceRemoved(int id) {
         // A disconnected keyboard or mouse may never deliver its up event.
-        if (current != null) current.pad.release();
+        if (current != null) { current.gamepad.removed(id); current.pad.release(); }
     }
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);

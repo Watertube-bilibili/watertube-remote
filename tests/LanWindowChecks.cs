@@ -227,12 +227,14 @@ internal static class LanWindowChecks
             var input=sender.Get<CheckBox>("shareInput");
             Check(sound.Visible && input.Visible && sound.Checked && !input.Checked,
                 "Permissions were hidden or input was granted by default");
-            input.Checked=play;
+            var pad=sender.Get<CheckBox>("sharePad");
+            Check(pad.Visible && !pad.Checked && Invite.StartsWith("WTL3-"),"Missing or default-on gamepad");
+            pad.Checked=input.Checked=play;
             sender.Click("允许本次串流");
             Wait(()=>receiver.HasFrame && sender.Panel("pause").Visible,"No approved frame");
             Check(receiver.Panel("viewer").Visible && receiver.Green() && Volatile.Read(ref captures)>0,
                 "Synthetic image did not reach the viewer");
-            Wait(()=>receiver.Link.Granted==(play?7:5),"Unexpected grant flags");
+            Wait(()=>receiver.Link.Granted==(play?15:5),"Unexpected grant flags");
             Check(receiver.Panel("mute").Enabled && receiver.Panel("control").Enabled==play &&
                 sender.Panel("revokeInput").Visible==play && sender.Panel("revokeSound").Visible,
                 "Grant controls are not in sync");
@@ -264,6 +266,36 @@ internal static class LanWindowChecks
         }
     }
 
+    static void PhysicalController()
+    {
+        int reports=0,resets=0,plugged=1;
+        byte[] last=null;
+        using(var pad=new LanPadReader(packet=>{
+            last=(byte[])packet.Clone();Interlocked.Increment(ref reports);
+        },()=>Interlocked.Increment(ref resets)))
+        {
+            pad.Read=(slot,packet)=>{
+                if(slot!=2 || Volatile.Read(ref plugged)==0) return 1;
+                byte[] state={1,0,0,0,0,28,1,128,1,0,2,0,0,128,255,127};
+                Buffer.BlockCopy(state,0,packet,0,16);
+                return 0;
+            };
+            pad.Enable(true);
+            Wait(()=>Volatile.Read(ref reports)>=2,"XInput heartbeat missing");
+            Check(LanMedia.RecordType(last)==LanMedia.Pad && last[5]==16 && last[6]==1 && last[7]==128 &&
+                BitConverter.ToInt32(last,8)==0 && BitConverter.ToInt32(last,12)==0x7fff8000,"Pad report conversion");
+            Interlocked.Exchange(ref plugged,0);
+            Wait(()=>Volatile.Read(ref resets)==1,"Controller detach did not reset input");
+            pad.Enable(false);
+            int before=Volatile.Read(ref reports);
+            Interlocked.Exchange(ref plugged,1);
+            pad.Enable(true);
+            Wait(()=>Volatile.Read(ref reports)>before,"Controller did not reattach");
+            pad.Enable(false);
+            Check(resets==2,"Focus loss retained controller state");
+        }
+    }
+
     static void Exercise()
     {
         using(var host=new Window())
@@ -286,6 +318,9 @@ internal static class LanWindowChecks
             {
                 Check(old!=attempt.Invite,"Invitation reused after denial");
                 attempt.Join(viewer);attempt.Accept(viewer,true);
+                Check(viewer.Panel("padSwitch").Enabled && host.Panel("revokePad").Visible,"Missing pad controls");
+                viewer.Click("手柄关");
+                Check(viewer.Panel("padSwitch").Text=="手柄开","Pad toggle ignored");
                 viewer.Click("有声");Check(viewer.Link.Media.Muted,"Mute ignored");
                 viewer.Click("静音");Check(!viewer.Link.Media.Muted,"Unmute ignored");
                 viewer.Click("绝对");Check(viewer.Get<LanGameSender>("game").Relative,"Relative mouse ignored");
@@ -302,6 +337,9 @@ internal static class LanWindowChecks
                 host.Click("收回键鼠");
                 Wait(()=>!viewer.Panel("control").Enabled && !viewer.Get<LanGameSender>("game").Enabled,
                     "Revocation left input enabled");
+                Check(viewer.Panel("padSwitch").Text=="手柄关" && viewer.Panel("padSwitch").Enabled,"Pause or permissions left pad active");
+                host.Click("收回手柄");
+                Wait(()=>!viewer.Panel("padSwitch").Enabled,"Pad still enabled after revoke");
                 host.Click("关闭声音");
                 Wait(()=>!viewer.Panel("mute").Enabled && viewer.Link.Granted==4,"Revocation left sound enabled");
                 host.Layout();viewer.Layout();
@@ -349,7 +387,7 @@ internal static class LanWindowChecks
                 }
             }
             Ink.Scale=1;
-            Exercise();
+            PhysicalController();Exercise();
             Check(WaterTubeDesktop.Clipboard.Attempts==0,"Unexpected clipboard request");
             Console.WriteLine("[lan-window] Hidden loopback UI, six scales, denial, video, pause/resume, fullscreen, reconnect and shutdown passed.");
             return 0;

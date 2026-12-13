@@ -21,24 +21,29 @@ async function run(dir) {
     '        InetAddress bindAddress() { return remote.isLoopbackAddress() ? remote : null;' + source.slice(stop));
   const options = { windowsHide: true, cwd: dir };
   execFileSync(java('javac'), ['--release', '11', '-encoding', 'UTF-8', '-d', dir,
-    testCopy, path.join(android, 'LanLink.java'), path.resolve(__dirname, 'android-stream.java')],
+    testCopy, path.join(android, 'LanLink.java'), path.join(android, 'LanController.java'),
+    path.resolve(__dirname, 'AndroidPadChecks.java'), path.resolve(__dirname, 'android-stream.java')],
   { ...options, stdio: 'inherit', timeout: 60000 });
 
+  execFileSync(java('java'), ['-cp', dir, 'com.watertube.remote.AndroidPadChecks'],
+    { ...options, stdio: 'inherit', timeout: 15000 });
   const exe = path.join(dir, 'AndroidStreamHost.exe');
   compile(exe, [...['LanFrames', 'LanRuns', 'LanWire', 'LanMedia', 'LanStream']
     .map(name => path.join(nativeDir, name + '.cs')), path.resolve(__dirname, 'android-stream.cs')],
   ['/target:exe', '/langversion:5', '/main:AndroidStreamHost', '/define:LAN_CHECKS', '/r:System.Security.dll']);
 
-  const host = spawn(exe, [], { ...options, stdio: ['ignore', 'pipe', 'inherit'], timeout: 60000 });
-  const receiver = spawn(java('java'), ['-Djava.awt.headless=true', '-cp', dir, 'com.watertube.remote.AndroidStreamChecks'],
-    { ...options, stdio: ['pipe', 'inherit', 'inherit'], timeout: 60000 });
-  host.stdout.pipe(receiver.stdin);
-  receiver.stdin.on('error', () => host.kill());
-  const stopOther = other => code => { if (code !== 0 && other.exitCode === null) other.kill(); };
-  host.once('exit', stopOther(receiver));
-  receiver.once('exit', stopOther(host));
-  const results = await Promise.all([once(host, 'exit'), once(receiver, 'exit')]);
-  for (const [code] of results) assert.equal(code, 0, 'WTL2 interoperability check failed');
+  for (const revision of ['2', '3']) {
+    const host = spawn(exe, [revision], { ...options, stdio: ['ignore', 'pipe', 'inherit'], timeout: 60000 });
+    const receiver = spawn(java('java'), ['-Djava.awt.headless=true', '-cp', dir, 'com.watertube.remote.AndroidStreamChecks', revision],
+      { ...options, stdio: ['pipe', 'inherit', 'inherit'], timeout: 60000 });
+    host.stdout.pipe(receiver.stdin);
+    receiver.stdin.on('error', () => host.kill());
+    const stopOther = other => code => { if (code !== 0 && other.exitCode === null) other.kill(); };
+    host.once('exit', stopOther(receiver));
+    receiver.once('exit', stopOther(host));
+    const results = await Promise.all([once(host, 'exit'), once(receiver, 'exit')]);
+    for (const [code] of results) assert.equal(code, 0, 'WTL' + revision + ' interoperability check failed');
+  }
 }
 
 async function main() {

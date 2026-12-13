@@ -18,17 +18,19 @@ import javax.net.ssl.X509TrustManager;
 
 /** The Android receiver and the desktop interoperability checks share this parser. */
 final class LanProtocol {
-    static final int AUDIO = 1, INPUT = 2, RUNS = 4, REQUEST = AUDIO | INPUT | RUNS;
+    static final int AUDIO = 1, INPUT = 2, RUNS = 4, PAD = 8, REQUEST = AUDIO | INPUT | RUNS;
     static final int PCM_BYTES = 1920, MAX_BYTES = 20 * 1024 * 1024;
     static final int KEY = 1, ABS = 2, REL = 3, BUTTON = 4, WHEEL = 5, RESET = 6;
 
     static final class Invite implements X509TrustManager {
         final InetAddress remote;
-        final int port;
+        final int port, capabilities;
         private final byte[] fingerprint, proof;
 
         Invite(String text) throws IOException {
-            require(text != null && text.length() == 51 && text.startsWith("WTL2-"));
+            require(text != null && text.length() == 51 &&
+                (text.startsWith("WTL2-") || text.startsWith("WTL3-")));
+            capabilities = text.startsWith("WTL3-") ? REQUEST | PAD : REQUEST;
             byte[] data;
             try { data = Base64.getUrlDecoder().decode(text.substring(5)); }
             catch (IllegalArgumentException e) { throw new IOException("串流码无效"); }
@@ -40,7 +42,7 @@ final class LanProtocol {
             fingerprint = Arrays.copyOfRange(data, 6, 22);
             proof = new byte[13];
             System.arraycopy(data, 22, proof, 0, 12);
-            proof[12] = REQUEST;
+            proof[12] = (byte)capabilities;
         }
 
         byte[] request() { return proof.clone(); }
@@ -114,13 +116,14 @@ final class LanProtocol {
     final byte[] audio = new byte[PCM_BYTES];
     static final int PCM = -3, FLAGS = -2, BLANK = -1, IDLE = 0, VIDEO = 1;
 
-    LanProtocol(DataInputStream stream) throws IOException {
+    LanProtocol(DataInputStream stream) throws IOException { this(stream, REQUEST); }
+    LanProtocol(DataInputStream stream, int capabilities) throws IOException {
         require(readInt(stream) == 0x324c5457);
         width = readInt(stream);
         height = readInt(stream);
         flags = readInt(stream);
         require(width >= 64 && height >= 64 && width <= 5120 && height <= 4320 &&
-            (long)width * height <= 4096 * 2160 && (flags & ~REQUEST) == 0);
+            (long)width * height <= 4096 * 2160 && (flags & ~capabilities) == 0);
         for (int i = 0; i < patches.length; i++) patches[i] = new Patch();
     }
 

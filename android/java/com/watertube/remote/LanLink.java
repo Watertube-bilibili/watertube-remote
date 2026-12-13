@@ -25,6 +25,7 @@ final class LanLink implements Runnable {
         void waiting();
         void open(LanProtocol video) throws IOException;
         void frame(LanProtocol video) throws IOException;
+        default void ready() {}
         void audio(byte[] bytes);
         void flags(int permissions);
         void blank();
@@ -36,7 +37,7 @@ final class LanLink implements Runnable {
     private final Socket socket = new Socket();
     private final ArrayDeque<byte[]> outgoing = new ArrayDeque<>();
     private volatile boolean closing, failed;
-    private boolean control;
+    private int control;
     private Thread writer;
     private static final int MAX_QUEUED = 128;
 
@@ -45,20 +46,21 @@ final class LanLink implements Runnable {
         this.invite = invite;
     }
 
-    private synchronized void permit(boolean enabled) {
-        if (!enabled) discardInput();
-        control = enabled;
+    private synchronized void permit(int flags) {
+        if ((control & ~flags & INPUT) != 0) discard(-2);
+        if ((control & ~flags & PAD) != 0) discard(-3);
+        control = flags;
     }
-    private void discardInput() {
+    private void discard(int tag) {
         for (Iterator<byte[]> it = outgoing.iterator(); it.hasNext();)
-            if (it.next().length == 16) it.remove();
+            if (i32(it.next(), 0) == tag) it.remove();
     }
     synchronized void input(int op, int a, int b) {
-        if (!control || closing || failed) return;
-        if (op == RESET) discardInput();
+        if ((control & INPUT) == 0 || closing || failed) return;
+        if (op == RESET) discard(-2);
         if (op == REL || op == ABS) {
             byte[] tail = outgoing.peekLast();
-            if (tail != null && tail.length == 16 && i32(tail, 4) == op) {
+            if (tail != null && i32(tail, 0) == -2 && i32(tail, 4) == op) {
                 if (op == REL) { a += i32(tail, 8); b += i32(tail, 12); }
                 outgoing.removeLast();
             }
@@ -67,12 +69,27 @@ final class LanLink implements Runnable {
                 if (a == 0 && b == 0) return;
             }
         }
+        enqueue(message(-2, op, a, b));
+    }
+    synchronized void gamepad(int buttonsAndTriggers, int left, int right) {
+        if ((control & PAD) == 0 || closing || failed) return;
+        byte[] tail = outgoing.peekLast();
+        // Merge only repeated button and trigger states. Even a quick tap
+        // must reach the host before its release.
+        if (tail != null && i32(tail, 0) == -3 && i32(tail, 4) == buttonsAndTriggers)
+            outgoing.removeLast();
+        enqueue(message(-3, buttonsAndTriggers, left, right));
+    }
+    synchronized void replaceGamepad(int state, int left, int right) {
+        discard(-3);
+        gamepad(state, left, right);
+    }
+    private void enqueue(byte[] packet) {
         if (outgoing.size() >= MAX_QUEUED) {
-            // Never strand a down event behind a dropped matching up.
-            discardInput();
-            op = RESET; a = b = 0;
-        }
-        outgoing.addLast(message(-2, op, a, b));
+            discard(-2); discard(-3);
+            if ((control & INPUT) != 0) outgoing.addLast(message(-2, RESET, 0, 0));
+            if ((control & PAD) != 0) outgoing.addLast(message(-3, 0, 0, 0));
+        } else outgoing.addLast(packet);
         notifyAll();
     }
     private synchronized void ack(int sequence) throws IOException {
@@ -105,6 +122,7 @@ final class LanLink implements Runnable {
     synchronized void close() {
         if (closing) return;
         input(RESET, 0, 0);
+        replaceGamepad(0, 0, 0);
         closing = true;
         notifyAll();
         final Thread draining = writer;
@@ -168,7 +186,7 @@ final class LanLink implements Runnable {
     }
 
     private void receive(DataInputStream in, OutputStream out) throws IOException {
-        LanProtocol stream = new LanProtocol(in);
+        LanProtocol stream = new LanProtocol(in, invite.capabilities);
         listener.open(stream);
         synchronized (this) {
             if (closing) return;
@@ -184,20 +202,23 @@ final class LanLink implements Runnable {
                 continue;
             }
             if (type == FLAGS) {
-                permit(shown && (stream.flags & INPUT) != 0);
+                permit(shown ? stream.flags : 0);
                 listener.flags(stream.flags);
                 continue;
             }
             if (type == BLANK) {
                 shown = false;
-                permit(false);
+                permit(0);
                 listener.blank();
             } else if (type == VIDEO) {
                 listener.frame(stream);
-                shown = true;
             }
             ack(stream.ack());
-            if (type == VIDEO) permit((stream.flags & INPUT) != 0);
+            if (type == VIDEO && !shown) {
+                shown = true;
+                permit(stream.flags);
+                listener.ready();
+            }
         }
     }
 }

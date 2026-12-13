@@ -17,7 +17,7 @@ using WaterTubeDesktop;
 
 internal static class LanMediaChecks
 {
-    const int W=128,H=96,Audio=1,Input=2,Extras=Audio|Input;
+    const int W=128,H=96,Audio=1,Input=2,Pad=8,Extras=Audio|Input;
 
     static void Check(bool ok,string why)
     {
@@ -58,7 +58,8 @@ internal static class LanMediaChecks
         readonly Bitmap b=new Bitmap(W,H,PixelFormat.Format32bppRgb);
         readonly ManualResetEventSlim firstAck=new ManualResetEventSlim(false);
         volatile string code,peer,hostEnd,viewerEnd,fault;
-        volatile byte[] lastSound,lastInput;
+        volatile byte[] lastSound,lastInput,lastPad;
+        int padReports;
         int blanks,frames,controls,sounds,resets,grabs,opened,wrongWay;
         int viewerFlags=-1;
 
@@ -76,13 +77,18 @@ internal static class LanMediaChecks
             host.Synthetic=()=>Interlocked.Increment(ref grabs)%2==0?a:b;
             viewer.OnPermissions=mask=>Interlocked.Exchange(ref viewerFlags,mask);
             viewer.OnNote=_=>{};
-            viewer.OnFrame=canvas=>{
+            viewer.OnFrame=canvas=>{};
+            viewer.TestDecoded=(body,length)=>{
                 Interlocked.Increment(ref frames);
                 if(!firstAck.Wait(10000)) fault="First ACK timeout";
             };
             viewer.OnBlank=()=>Interlocked.Increment(ref blanks);
             host.TestSound=viewer.TestInput=_=>Interlocked.Increment(ref wrongWay);
             host.TestInput=record=>{
+                if(LanMedia.RecordType(record)==Pad)
+                {
+                    lastPad=record;Interlocked.Increment(ref padReports);return;
+                }
                 if(record.Length==16 && BitConverter.ToInt32(record,0)==-2 && BitConverter.ToInt32(record,4)==6)
                     Interlocked.Increment(ref resets);
                 else {lastInput=record;Interlocked.Increment(ref controls);}
@@ -102,10 +108,10 @@ internal static class LanMediaChecks
         }
         void Quiet(Action attempt,string why)
         {
-            int i=controls,s=sounds,r=resets;
+            int i=controls,s=sounds,r=resets,p=padReports;
             attempt();
             Thread.Sleep(120);
-            Check(i==controls && s==sounds && r==resets && wrongWay==0,why);
+            Check(i==controls && s==sounds && r==resets && p==padReports && wrongWay==0,why);
         }
         void Both()
         {
@@ -114,30 +120,30 @@ internal static class LanMediaChecks
         }
         void Confirm(int expected)
         {
-            Expect(()=>viewerFlags>=0 && (viewerFlags&Extras)==expected &&
-                (host.Granted&Extras)==expected && (viewer.Granted&Extras)==expected,"Permission propagation");
+            int mask=expected|LanMedia.Runs;
+            Expect(()=>viewerFlags==mask && host.Granted==mask && viewer.Granted==mask,"Permission propagation");
             Check((viewerFlags&LanMedia.Runs)!=0,"Media change disabled negotiated image encoding");
         }
-        internal void Open(int permissions)
+        internal void Open(int permissions,bool gamepad=false)
         {
             var local=LanInterface.Available();
             Check(local.Count==1 && local[0].Address.Equals(IPAddress.Loopback),"Non-loopback fixture");
-            host.Host(local[0],new LanOptions(new Rectangle(0,0,W,H),0,30,80));
+            host.Host(local[0],new LanOptions(new Rectangle(0,0,W,H),0,30,80),gamepad);
             Expect(()=>code!=null,"Invite");
-            Check(code.StartsWith("WTL2-",StringComparison.Ordinal),"Wrong invite revision");
+            Check(code.StartsWith(gamepad?"WTL3-":"WTL2-",StringComparison.Ordinal),"Wrong invite revision");
             viewer.Join(code);
             Expect(()=>peer!=null,"Consent request");
-            Check(host.Requested==LanMedia.Supported && peer=="127.0.0.1","Invalid request flags or source");
+            Check(host.Requested==(gamepad?15:7) && peer=="127.0.0.1","Invalid request flags or source");
             Quiet(Both,"Side channel opened before approval");
             Check(grabs==0 && opened==0 && host.Media==null && viewer.Media==null,"Early session start");
             if(permissions==0) host.Decide(true);
-            else host.Decide(true,(permissions&Audio)!=0,(permissions&Input)!=0);
+            else host.Decide(true,(permissions&Audio)!=0,(permissions&Input)!=0,(permissions&Pad)!=0);
             Expect(()=>opened==2 && frames==1,"First video frame");
             Confirm(permissions);
             try
             {
                 // The client deliberately withholds the first video ACK.
-                Quiet(()=>viewer.SendInput(Key(87)),"Input accepted before the first full frame ACK");
+                Quiet(()=>{viewer.SendInput(Key(87));viewer.SendInput(throttle);},"Input accepted before the first full frame ACK");
             }
             finally {firstAck.Set();}
             Expect(()=>frames>=3,"Video ACK loop");
@@ -150,6 +156,53 @@ internal static class LanMediaChecks
                 viewer.Revoke(Extras);
             },"Reverse or malformed media crossed the connection");
             Confirm(permissions);
+        }
+        readonly byte[] throttle={253,255,255,255,0,16,128,255,0,128,255,127,1,0,0,0};
+        internal void NoPad()
+        {
+            Quiet(()=>{viewer.SendInput(throttle);host.Media.InputFromPeer(throttle);},"Unapproved controller");
+        }
+        internal void CheckPad(bool keys)
+        {
+            var invalid=(byte[])throttle.Clone();invalid[5]|=12;
+            Quiet(()=>viewer.SendInput(invalid),"Reserved buttons accepted");
+            viewer.SendInput(throttle);
+            Expect(()=>Equal(lastPad,throttle),"Controller packet lost or changed");
+            if(!keys) Quiet(()=>viewer.SendInput(Key(87)),"Pad granted keyboard control");
+            Expect(()=>Equal(lastPad,LanMedia.Neutral),"Idle controller did not return to zero");
+            Check(padReports==2,"Duplicate pad report");
+            // Hold the writer while both types of records are queued.
+            lock(viewer.Media.Output)
+            {
+                viewer.SendInput(throttle);
+                viewer.SendInput(LanMedia.Neutral);
+                viewer.SendInput(new byte[]{254,255,255,255,6,0,0,0,0,0,0,0,0,0,0,0});
+            }
+            Expect(()=>padReports==4 && Equal(lastPad,LanMedia.Neutral),"Keyboard reset lost a pad transition");
+            lock(viewer.Media.Output)
+            {
+                viewer.SendInput(throttle);
+                viewer.SendInput(throttle);
+                viewer.ResetPad();
+            }
+            Expect(()=>padReports>=5,"No focus-loss reset");
+            Check(padReports==5 && Equal(lastPad,LanMedia.Neutral),"Stale input after focus loss");
+            if(keys) Withdraw(Input,Pad,false);
+            viewer.SendInput(throttle);
+            Expect(()=>Equal(lastPad,throttle),"Keyboard withdrawal disabled controller");
+            host.SetPaused(true);
+            Expect(()=>blanks>0 && Equal(lastPad,LanMedia.Neutral),"Pause left throttle engaged");
+            Quiet(()=>viewer.SendInput(throttle),"Controller input while paused");
+            firstAck.Reset();Resume();
+            viewer.SendInput(throttle);
+            Expect(()=>Equal(lastPad,throttle),"Pad not usable after fresh frame");
+            if(keys)
+            {
+                host.Revoke(Pad);Confirm(0);
+                NoPad();
+            }
+            Close(true,false);
+            Check(Equal(lastPad,LanMedia.Neutral),"Release or disconnect left throttle engaged");
         }
         internal void Exercise(int expected,int marker)
         {
@@ -320,8 +373,11 @@ internal static class LanMediaChecks
                 session.Open(Extras);session.Exercise(Extras,4);
                 session.Pause();session.Withdraw(Audio,Input,true);session.Close(false,true);
             }
+            using(var session=new Session()) {session.Open(Input,true);session.NoPad();session.Close(true,true);}
+            using(var session=new Session()) {session.Open(Pad,true);session.CheckPad(false);}
+            using(var session=new Session()) {session.Open(Pad|Input,true);session.CheckPad(true);}
             Legacy();
-            Console.WriteLine("[lan-media] WTL2 TLS loopback: four grant combinations, first ACK, mute, pause, release, live and paused revocation, shutdown, WTL1 viewer passed.");
+            Console.WriteLine("[lan-media] WTL2/3 TLS loopback: independent grants, gamepad, watchdog, first ACK, mute, pause, release, live and paused revocation, shutdown, WTL1 viewer passed.");
             return 0;
         }
         catch(Exception e) {Console.Error.WriteLine(e);return 1;}

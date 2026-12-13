@@ -6,11 +6,11 @@ using System.Threading;
 
 namespace WaterTubeDesktop
 {
-    // One instance per approved WTL2 connection. All auxiliary records share
+    // One instance per approved streaming connection. All auxiliary records share
     // the authenticated stream. No secondary ports or raw input channel.
     internal sealed class LanMedia : IDisposable
     {
-        internal const int Audio=1,Input=2,Runs=4,Supported=7;
+        internal const int Audio=1,Input=2,Runs=4,Pad=8,Supported=Audio|Input|Runs;
         internal const int AudioBytes=1920;
         readonly object gate=new object();
         public readonly object Output=new object();
@@ -48,6 +48,7 @@ namespace WaterTubeDesktop
         LanAudioPlayer player;
         volatile bool outputFailed;
         LanGameReceiver receiver;
+        LanVirtualPad pad;
 #endif
         public LanMedia(LanStream link,Stream transport,bool host,int permissions,Rectangle bounds)
         {
@@ -82,6 +83,74 @@ namespace WaterTubeDesktop
             else receiver.ReleaseAll();
 #endif
         }
+        // A full controller report is independent of keyboard focus and reset.
+        internal static int RecordType(byte[] b)
+        {
+            if(b==null || b.Length!=16) return 0;
+            int tag=BitConverter.ToInt32(b,0);
+            return tag==-2?Input:tag==-3?Pad:0;
+        }
+        internal static readonly byte[] Neutral={253,255,255,255,0,0,0,0,0,0,0,0,0,0,0,0};
+        Timer padTimer;
+        int padTick;
+        bool padHeld;
+        internal void StartPad()
+        {
+            if((flags&Pad)==0) return;
+#if !LAN_CHECKS
+            LanVirtualPad device;
+            try {device=LanVirtualPad.Open();}
+            catch(Exception) {PadFailed();return;}
+#endif
+            lock(gate)
+            {
+                bool active=!closed && (flags&Pad)!=0;
+#if !LAN_CHECKS
+                if(active) pad=device;
+                else device.Dispose();
+#endif
+                if(active) padTimer=new Timer(PadTimeout,null,Timeout.Infinite,Timeout.Infinite);
+            }
+        }
+        void PadFailed()
+        {
+            Revoke(Pad);
+            owner.Problem("手柄连接失败，请检查 ViGEmBus 和可用手柄槽位。画面与其他权限不受影响。");
+        }
+        void ApplyPad(byte[] report)
+        {
+            if(padTimer==null || (report[5]&12)!=0) return;
+#if LAN_CHECKS
+            if(owner.TestInput!=null) owner.TestInput((byte[])report.Clone());
+#else
+            try {pad.Send(report);}
+            catch(Exception) {PadFailed();return;}
+#endif
+            padHeld=BitConverter.ToInt32(report,4)!=0 || BitConverter.ToInt64(report,8)!=0;
+            padTick=Environment.TickCount;
+            padTimer.Change(padHeld?750:Timeout.Infinite,Timeout.Infinite);
+        }
+        void PadTimeout(object unused)
+        {
+            lock(gate)
+            {
+                if(padTimer==null || !padHeld) return;
+                int left=750-unchecked(Environment.TickCount-padTick);
+                if(left>0) padTimer.Change(left,Timeout.Infinite);
+                else ApplyPad(Neutral);
+            }
+        }
+        void ClosePad()
+        {
+            if(padTimer==null) return;
+            padTimer.Dispose();padTimer=null;
+#if LAN_CHECKS
+            if(padHeld && owner.TestInput!=null) owner.TestInput((byte[])Neutral.Clone());
+#else
+            pad.Dispose();pad=null;
+#endif
+            padHeld=false;
+        }
         internal void Pause(bool value)
         {
             lock(gate)
@@ -90,6 +159,7 @@ namespace WaterTubeDesktop
                 paused=value;ready=false;permitAfter=0;generation++;
                 queue.Clear();
                 if(value && hosting && (flags&Input)!=0) ReleaseInput(false);
+                if(value && padHeld) ApplyPad(Neutral);
 #if !LAN_CHECKS
                 if(value && player!=null) player.Clear();
 #endif
@@ -135,7 +205,7 @@ namespace WaterTubeDesktop
         {
             lock(gate)
             {
-                mask&=flags&(Audio|Input);
+                mask&=flags&(Audio|Input|Pad);
                 if(closed || !hosting || (flags&mask)==0) return;
                 flags&=~mask;
                 if((mask&Audio)!=0)
@@ -143,6 +213,7 @@ namespace WaterTubeDesktop
                     generation++;queue.Clear();StopSource();
                 }
                 if((mask&Input)!=0) ReleaseInput(true);
+                if((mask&Pad)!=0) ClosePad();
                 // Priority notification contains the latest grant at write time.
                 notify=true;Schedule();
             }
@@ -170,7 +241,9 @@ namespace WaterTubeDesktop
         {
             lock(gate)
             {
-                if(closed || paused || !hosting || !ready || (flags&Input)==0) return;
+                int type=RecordType(record);
+                if(closed || paused || !hosting || !ready || (flags&type)==0) return;
+                if(type==Pad) {ApplyPad(record);return;}
 #if LAN_CHECKS
                 if(owner.TestInput!=null) owner.TestInput((byte[])record.Clone());
 #else
@@ -178,22 +251,32 @@ namespace WaterTubeDesktop
 #endif
             }
         }
-        internal void SendInput(byte[] record)
+        internal void SendInput(byte[] record,bool resetPad=false)
         {
-            if(record==null || record.Length!=16 || BitConverter.ToInt32(record,0)!=-2) return;
+            int type=RecordType(record);
             lock(gate)
             {
-                if(closed || paused || hosting || (flags&Input)==0) return;
-                if(BitConverter.ToInt32(record,4)==6)
+                if(closed || paused || hosting || (flags&type)==0) return;
+                if(type==Pad?resetPad:BitConverter.ToInt32(record,4)==6)
                 {
-                    queue.Clear();generation++;
+                    for(int n=queue.Count;n>0;n--)
+                    {
+                        var pending=queue.Dequeue();
+                        if(RecordType(pending)!=type) queue.Enqueue(pending);
+                    }
                 }
                 if(queue.Count>=128)
                 {
                     // If the connection cannot keep up, drop stale commands
                     // and release everything instead of losing a key-up.
                     queue.Clear();generation++;
-                    record=new byte[16];Put(record,0,-2);Put(record,4,6);
+                    if((flags&Pad)!=0) queue.Enqueue(Neutral);
+                    if((flags&Input)!=0)
+                    {
+                        var reset=new byte[16];Put(reset,0,-2);Put(reset,4,6);
+                        queue.Enqueue(reset);
+                    }
+                    Schedule();return;
                 }
                 queue.Enqueue((byte[])record.Clone());Schedule();
             }
@@ -214,15 +297,17 @@ namespace WaterTubeDesktop
                 var packet=new byte[8+AudioBytes];
                 for(;;)
                 {
-                    byte[] item;
-                    int epoch;
-                    lock(gate)
-                    {
-                        if(closed || (!notify && queue.Count==0)) {sending=false;return;}
-                        item=notify?null:queue.Dequeue();notify=false;epoch=generation;
-                    }
                     lock(Output)
                     {
+                        // Take the next record only when the writer is available.
+                        // Focus loss can then discard stale reports waiting behind an ACK.
+                        byte[] item;
+                        int epoch;
+                        lock(gate)
+                        {
+                            if(closed || (!notify && queue.Count==0)) {sending=false;return;}
+                            item=notify?null:queue.Dequeue();notify=false;epoch=generation;
+                        }
                         if(closed) return;
                         if(hosting && item==null)
                         {
@@ -237,7 +322,7 @@ namespace WaterTubeDesktop
                                 Buffer.BlockCopy(item,0,packet,8,AudioBytes);
                                 stream.Write(packet,0,packet.Length);
                             }
-                            if(!hosting && (flags&Input)!=0) stream.Write(item,0,16);
+                            if(!hosting && (flags&RecordType(item))!=0) stream.Write(item,0,16);
                         }
                     }
                 }
@@ -254,7 +339,7 @@ namespace WaterTubeDesktop
                 lock(gate)
                 {
                     flags=next;
-                    if((flags&Input)==0) queue.Clear();
+                    if((flags&(Input|Pad))==0) queue.Clear();
 #if !LAN_CHECKS
                     if((flags&Audio)==0 && player!=null) player.Clear();
 #endif
@@ -287,6 +372,7 @@ namespace WaterTubeDesktop
                 closed=true;generation++;queue.Clear();
                 StopSource();
                 if(hosting && (flags&Input)!=0) ReleaseInput(true);
+                ClosePad();
 #if !LAN_CHECKS
                 if(player!=null) {player.Dispose();player=null;}
 #endif

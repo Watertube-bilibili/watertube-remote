@@ -75,10 +75,11 @@ final class AndroidStreamChecks implements LanLink.Listener {
     private volatile Throwable failure;
     private LanLink link;
     private int[] pixels;
+    private int grant;
 
     public void waiting() { waiting = true; }
     public void open(LanProtocol data) {
-        check(waiting && data.flags == 7 && data.width == 320 && data.height == 240);
+        check(waiting && data.flags == grant && data.width == 320 && data.height == 240);
         opened = true;
         pixels = new int[data.width * data.height];
     }
@@ -110,9 +111,14 @@ final class AndroidStreamChecks implements LanLink.Listener {
             link.input(ABS, 32768, 40960); link.input(REL, 10, -7);
             link.input(BUTTON, 1, 1); link.input(BUTTON, 1, 0);
             link.input(WHEEL, -120, 0);
+            if ((grant & PAD) != 0) {
+                link.gamepad(0x40801000, 0x80007fff, -1);
+                link.gamepad(0xff000000, 0, 0);
+                link.gamepad(0, 0, 0);
+            }
             keySent = true;
         }
-        if (blank && data.flags == 7) {
+        if (blank && data.flags == grant) {
             if (resumed) { link.input(KEY, 'S', 1); link.input(KEY, 'S', 0); }
             resumed = true;
         }
@@ -126,7 +132,7 @@ final class AndroidStreamChecks implements LanLink.Listener {
     }
 
     private void run(String invite) throws Exception {
-        check(invite.startsWith("WTL2-"));
+        grant = invite.startsWith("WTL3-") ? 15 : 7;
         Invite code = new Invite(invite);
         check(code.remote.isLoopbackAddress());
         link = new LanLink(code, this);
@@ -146,6 +152,6 @@ final class AndroidStreamChecks implements LanLink.Listener {
     public static void main(String[] args) throws Exception {
         parser();
         new AndroidStreamChecks().run(new BufferedReader(new InputStreamReader(System.in)).readLine());
-        System.out.println("[android-stream] JVM and Windows TLS interop: certificate pin, JPEG, RLE, PCM, keyboard, mouse, pause, revoke and disconnect passed");
+        System.out.println("[android-stream] WTL" + args[0] + " JVM and Windows TLS interop: certificate pin, JPEG, RLE, PCM, keyboard, mouse, pause, revoke and disconnect passed");
     }
 }

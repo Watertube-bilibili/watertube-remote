@@ -464,6 +464,7 @@
     const s = session;
     if (!s || s.ending) return;
     s.ending = true;
+    if (s.peer?.awaitingFileReceipt) message += ' 文件可能已保存，请向对方确认。';
     release();
     showKeyboard(false);
     touch.reset();
@@ -624,6 +625,7 @@
     const meter = $('file-progress');
     $('file-task').hidden = false;
     meter.hidden = true;
+    $('file-close').disabled = false;
     text('file-close', '关闭');
     if (!file.size || file.size > 1024 ** 3) {
       text('file-note', '请选择非空文件，单个文件最大 1 GiB。');
@@ -639,6 +641,7 @@
       await s.peer.sendFile(file, (sent, total) => {
         if (s !== session || !s.sending) return;
         meter.value = sent / total;
+        if (sent === total) { $('file-close').disabled = true; text('file-close', '等回执'); }
         text('file-note', (sent === total ? '等待保存' : Math.floor(meter.value * 100) + '%') + ' · ' + file.name);
       });
       if (s === session) text('file-note', '对方已保存 · ' + file.name);
@@ -648,6 +651,7 @@
       s.sending = false;
       if (s === session) {
         meter.hidden = true;
+        $('file-close').disabled = false;
         text('file-close', '关闭');
         updateViewOnly();
       }

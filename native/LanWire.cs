@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 
 namespace WaterTubeDesktop
 {
-    // WTL2 multiplexes separately approved sound and bounded input records.
+    // WTL2 multiplexes sound and bounded input. WTL3 adds opt-in controller reports.
     // A WTL1 host is still viewable, without sending any new records.
     internal sealed class LanWire
     {
@@ -53,9 +53,9 @@ namespace WaterTubeDesktop
         {
             var b=new byte[amount];ReadInto(s,b,amount);return b;
         }
-        static void ReadInto(Stream s,byte[] b,int size)
+        static void ReadInto(Stream s,byte[] b,int size,int n=0)
         {
-            for(int n=0;n<size;)
+            while(n<size)
             {
                 int got=s.Read(b,n,size-n);
                 if(got==0) throw new EndOfStreamException();
@@ -69,23 +69,16 @@ namespace WaterTubeDesktop
 
         void WatchAcks(Stream stream)
         {
-            var ack=new byte[4];
+            var ack=new byte[16];
             try
             {
                 for(int n=1;;n++)
                 {
                     ReadInto(stream,ack,4);
-                    while(media!=null && BitConverter.ToInt32(ack,0)==-2)
+                    while(media!=null && LanMedia.RecordType(ack)!=0)
                     {
-                        var command=new byte[16];
-                        Buffer.BlockCopy(ack,0,command,0,4);
-                        for(int offset=4;offset<16;)
-                        {
-                            int got=stream.Read(command,offset,16-offset);
-                            if(got<1) throw new EndOfStreamException();
-                            offset+=got;
-                        }
-                        media.InputFromPeer(command);
+                        ReadInto(stream,ack,16,4);
+                        media.InputFromPeer(ack);
                         ReadInto(stream,ack,4);
                     }
                     int slot=n%Window;
@@ -221,12 +214,15 @@ namespace WaterTubeDesktop
                         if(link.TestDecoded!=null) link.TestDecoded(packet.Data,count);
 #endif
                         if(stop()) return;
-                        media.Pause(false);
-                        publish(canvas);
                     }
                     Set(ack,0,packet.Sequence);
                     spare.Add(packet);
                     lock(Output) stream.Write(ack,0,4);
+                    if(count>0)
+                    {
+                        media.Pause(false);
+                        publish(canvas);
+                    }
                     Count(canvas.Width,canvas.Height,count,0,false);
                 }
                 if(!stop()) throw new EndOfStreamException();
@@ -252,7 +248,7 @@ namespace WaterTubeDesktop
                 media=new LanMedia(link,stream,true,link.Granted,options.Bounds);
                 link.Media=media;
                 if(stop()) {media.Dispose();return;}
-                link.Streaming();media.StartSound();
+                link.Streaming();media.StartPad();media.StartSound();
             }
             var reader=new Thread(()=>WatchAcks(stream)) { IsBackground=true,Name="WaterTube LAN acknowledgments" };
             var slots=new Packet[Window];
@@ -366,7 +362,7 @@ namespace WaterTubeDesktop
             if(BitConverter.ToInt32(header,0)!=(legacy?0x314c5457:0x324c5457)) throw new InvalidDataException();
             int width=BitConverter.ToInt32(header,4),height=BitConverter.ToInt32(header,8);
             int flags=legacy?0:BitConverter.ToInt32(Read(stream,4),0);
-            if((flags&~LanMedia.Supported)!=0) throw new InvalidDataException();
+            if(!legacy && (flags&~link.Requested)!=0) throw new InvalidDataException();
             using(var canvas=new LanCanvas(width,height,(flags&LanMedia.Runs)!=0))
             {
                 if(!legacy)

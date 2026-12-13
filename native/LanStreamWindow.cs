@@ -76,8 +76,10 @@ namespace WaterTubeDesktop
         readonly ActionButton sender,receiver,accept,decline,copy,pause,stop;
         readonly Label note,title,instruction,details,meters;
         readonly TextBox code;
-        readonly CheckBox shareSound,shareInput;
-        readonly ActionButton revokeSound,revokeInput,mute,control,relative;
+        readonly CheckBox shareSound,shareInput,sharePad,offerPad;
+        readonly ActionButton revokeSound,revokeInput,revokePad,mute,control,relative,padSwitch;
+        LanPadReader padReader;
+        bool padOn;
         readonly Label approvalHint;
         LanGameSender game;
         int granted;
@@ -147,7 +149,7 @@ namespace WaterTubeDesktop
             Caption(home,"局域网串流",22,13,240,39,23,true);
             sender=Button(home,"发送画面",335,16,121,()=>SelectRole(true),"","\uE7F4");
             receiver=Button(home,"接收画面",464,16,125,()=>SelectRole(false),"","\uE7F8");
-            Caption(home,"同网段直连   ·   系统声音与键鼠   ·   支持安卓接收",23,52,564,23);
+            Caption(home,"同网段直连   ·   声音、键鼠与手柄   ·   支持安卓接收",23,52,564,23);
             Place(home,send,22,89,568,261);
             Place(home,join,22,89,568,261);
             Place(home,live,22,89,568,261);
@@ -174,7 +176,15 @@ namespace WaterTubeDesktop
                 try {foreach(var d in LanInterface.Available()) devices.Items.Add(d);} catch(System.Net.NetworkInformation.NetworkInformationException) {}
                 if(devices.Items.Count>0) devices.SelectedIndex=0;
             }
-            Caption(send,"连接时可分别允许系统声音和键鼠控制。游戏建议先试 1080p、120 FPS。",21,162,528,28,12);
+#if LAN_CHECKS
+            bool padAvailable=true;
+#else
+            bool padAvailable=sample || LanVirtualPad.Available;
+#endif
+            offerPad=Place(send,new CheckBox {Text="支持手柄",Font=Ink.Face(13,true),ForeColor=Ink.Text,
+                Checked=padAvailable,Enabled=padAvailable,BackColor=Color.Transparent},22,158,114,34);
+            Caption(send,padAvailable?"连接时另行授权。连接 1.5 版接收端请取消勾选。":
+                "手柄需 ViGEmBus 驱动。仍可使用声音和键鼠。",139,158,405,34,12);
             Caption(send,"串流码 2 分钟内有效，仅可使用一次",21,202,326,36);
             var start=Button(send,"生成串流码",383,202,163,StartSending,"primary","\uE8FA");
             start.Enabled=devices.SelectedIndex>=0 && monitors.SelectedIndex>=0;
@@ -192,30 +202,39 @@ namespace WaterTubeDesktop
                 Font=Ink.Face(14),BackColor=Ink.Soft,ForeColor=Ink.Text},22,117,515,28);
             details=Caption(live,"",22,108,520,45,13,true);
             copy=Button(live,"复制串流码",22,198,144,Copy,"primary","\uE8C8");
-            pause=Button(live,"暂停串流",22,198,144,Pause,"primary","\uE769");
-            shareSound=Grant("共享系统声音",22,178);
-            shareInput=Grant("允许键盘和鼠标控制",215,255);
+            pause=Button(live,"暂停串流",22,198,112,Pause,"primary","\uE769");
+            shareSound=Grant("共享系统声音",22,162);
+            shareInput=Grant("允许键鼠控制",202,163);
+            sharePad=Grant("允许手柄",386,155);
             approvalHint=Caption(live,"",22,146,518,38,12);approvalHint.Visible=false;
-            revokeSound=Button(live,"关闭声音",179,198,108,()=>Revoke(LanMedia.Audio));
-            revokeInput=Button(live,"收回键鼠",299,198,108,()=>Revoke(LanMedia.Input));
+            revokeSound=Button(live,"关闭声音",142,198,90,()=>Revoke(LanMedia.Audio));
+            revokeInput=Button(live,"收回键鼠",240,198,90,()=>Revoke(LanMedia.Input));
+            revokePad=Button(live,"收回手柄",338,198,90,()=>Revoke(LanMedia.Pad));
             accept=Button(live,"允许本次串流",22,198,144,()=>Respond(true),"primary");
             decline=Button(live,"拒绝",182,198,115,()=>Respond(false));
-            stop=Button(live,"停止串流",417,198,129,()=>Reset("已停止本次串流"),"danger");
+            stop=Button(live,"停止串流",436,198,110,()=>Reset("已停止本次串流"),"danger");
 
             Place(viewer,bar,0,0,612,54);
             bar.Dock=DockStyle.Top;
-            meters=Caption(bar,"正在接收画面…",10,5,241,44,12,true);
+            meters=Caption(bar,"正在接收画面…",10,5,169,44,12,true);
             meters.Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
+            padSwitch=Button(bar,"手柄关",184,9,68,TogglePad);
             mute=Button(bar,"声音",258,9,61,ToggleMute);
             control=Button(bar,"键鼠",325,9,65,ToggleControl);
             relative=Button(bar,"绝对",396,9,61,ToggleRelative);
-            mute.Anchor=control.Anchor=relative.Anchor=AnchorStyles.Top|AnchorStyles.Right;
+            padSwitch.Anchor=mute.Anchor=control.Anchor=relative.Anchor=AnchorStyles.Top|AnchorStyles.Right;
             Button(bar,"全屏  F11",463,9,80,ToggleFull).Anchor=AnchorStyles.Top|AnchorStyles.Right;
             Button(bar,"断开",549,9,54,()=>Reset("已断开串流"),"danger").Anchor=AnchorStyles.Top|AnchorStyles.Right;
             viewer.Controls.Add(screen);screen.Dock=DockStyle.Fill;screen.BringToFront();
             screen.DoubleClick+=(o,e)=>{if(game==null || !game.Enabled) ToggleFull();};
             screen.MouseDown+=(o,e)=>{if(!screen.Focused) screen.Focus();};
-            Deactivate+=(o,e)=>{if(game!=null) game.ReleaseAll();};
+            screen.GotFocus+=(o,e)=>SyncPad();
+            screen.LostFocus+=(o,e)=>{if(padReader!=null) padReader.Enable(false);};
+            Activated+=(o,e)=>SyncPad();
+            Deactivate+=(o,e)=>{
+                if(game!=null) game.ReleaseAll();
+                if(padReader!=null) padReader.Enable(false);
+            };
             SelectRole(true);
         }
 
@@ -246,7 +265,8 @@ namespace WaterTubeDesktop
             title.Text=heading;instruction.Text=hint;details.Text=info;
             details.Visible=true;
             copy.Visible=code.Visible=accept.Visible=decline.Visible=pause.Visible=false;
-            shareSound.Visible=shareInput.Visible=approvalHint.Visible=revokeSound.Visible=revokeInput.Visible=false;
+            shareSound.Visible=shareInput.Visible=sharePad.Visible=approvalHint.Visible=false;
+            revokeSound.Visible=revokeInput.Visible=revokePad.Visible=false;
             stop.Visible=true;
             code.Clear();
             note.Text="";
@@ -259,13 +279,13 @@ namespace WaterTubeDesktop
             pause.Text=paused?"恢复串流":"暂停串流";
             pause.Glyph=paused?"\uE768":"\uE769";
             title.Text=paused?"本机已暂停采集":"正在发送画面";
-            instruction.Text=paused?"清屏指令将按顺序送达，已发出的画面可能短暂保留。":"可随时暂停，或单独收回已授权的声音和键鼠。";
+            instruction.Text=paused?"清屏指令将按顺序送达，已发出的画面可能短暂保留。":"可随时暂停，也可单独收回声音、键鼠或手柄权限。";
         }
         void Respond(bool allow)
         {
             if(current==null) return;
             Stage(allow?"正在启动串流…":"已拒绝观看请求","");
-            current.Decide(allow,shareSound.Checked,shareInput.Checked);
+            current.Decide(allow,shareSound.Checked,shareInput.Checked,sharePad.Checked);
         }
         void Post(LanStream link,Action action)
         {
@@ -313,26 +333,27 @@ namespace WaterTubeDesktop
                 details.Visible=false;
                 shareSound.Enabled=shareSound.Checked=(link.Requested&LanMedia.Audio)!=0;
                 shareInput.Enabled=(link.Requested&LanMedia.Input)!=0;
-                shareInput.Checked=false;
+                shareInput.Checked=sharePad.Checked=false;
+                sharePad.Visible=sharePad.Enabled=(link.Requested&LanMedia.Pad)!=0;
                 shareSound.Visible=shareInput.Visible=approvalHint.Visible=true;
                 approvalHint.Text="键鼠可操作整个桌面，声音包括其他应用。请只授权给可信设备。";
                 note.Text="对方会看到所选屏幕上的通知。30 秒内未确认将自动取消。";
                 accept.Visible=decline.Visible=true;stop.Visible=false;decline.Focus();
             });
             link.OnStreaming=()=>Post(link,()=>{
-                Stage("正在发送画面","可随时暂停，或单独收回已授权的声音和键鼠。","正在测量实际帧率…");
+                Stage("正在发送画面","可随时暂停，也可单独收回声音、键鼠或手柄权限。","正在测量实际帧率…");
                 Permissions(link.Granted);
                 pause.Text="暂停串流";pause.Glyph="\uE769";pause.Visible=true;
                 note.Text="暂停会同时停止声音和控制。收回权限后，需要重新连接才能再次授权。";
             });
-            link.Host((LanInterface)devices.SelectedItem,settings);
+            link.Host((LanInterface)devices.SelectedItem,settings,offerPad.Checked);
         }
         void StartReceiving()
         {
             if(preview || current!=null || sending) return;
             var value=entry.Value.Trim();
-            if(value.Length!=51 || !(value.StartsWith("WTL2-",StringComparison.Ordinal) || value.StartsWith("WTL1-",StringComparison.Ordinal)))
-            {note.Text="请粘贴完整的 WTL2 或 WTL1 串流码。";entry.FocusField();return;}
+            try {new LanInvite(value);}
+            catch(FormatException) {note.Text="请粘贴完整的 WTL3、WTL2 或 WTL1 串流码。";entry.FocusField();return;}
             var link=BeginSession();
             Stage("正在连接发送端…","正在核验串流码中的证书指纹。");
             link.OnStreaming=()=>Post(link,OpenViewer);
@@ -369,7 +390,8 @@ namespace WaterTubeDesktop
             CenterToParent();
             home.Visible=false;viewer.Visible=true;
             meters.Text="正在接收画面…";screen.Text="正在等待首帧";screen.Focus();
-            soundOff=viewOnly=false;
+            soundOff=viewOnly=padOn=false;
+            padReader=new LanPadReader(current.SendInput,current.ResetPad);
             game=new LanGameSender(screen,current.SendInput);
             Permissions(current.Granted);
             screen.PaintRate();
@@ -381,6 +403,7 @@ namespace WaterTubeDesktop
             {
                 revokeSound.Visible=(flags&LanMedia.Audio)!=0;
                 revokeInput.Visible=(flags&LanMedia.Input)!=0;
+                revokePad.Visible=(flags&LanMedia.Pad)!=0;
             }
             else RefreshControls();
         }
@@ -388,16 +411,29 @@ namespace WaterTubeDesktop
         {
             var link=current;if(link==null) return;
             link.Revoke(type);Permissions(link.Granted);
-            note.Text=type==LanMedia.Input?"已收回键鼠操作权限，按下的按键已释放。":"已停止共享系统声音。";
+            note.Text=type==LanMedia.Pad?"已收回手柄权限，摇杆和扳机已归零。":
+                type==LanMedia.Input?"已收回键鼠操作权限，按下的按键已释放。":"已停止共享系统声音。";
         }
         void RefreshControls()
         {
             if(game==null) return;
             bool sound=(granted&LanMedia.Audio)!=0,input=(granted&LanMedia.Input)!=0;
             mute.Enabled=sound;mute.Text=!sound?"无声":soundOff?"静音":"有声";
-            control.Enabled=input;control.Text=input&&!viewOnly?"可控":"只看";
+            control.Enabled=input;control.Text=!input?"无键鼠":viewOnly?"只看":"可控";
+            padSwitch.Enabled=!viewOnly && (granted&LanMedia.Pad)!=0 && screen.Picture!=null;
+            if(!padSwitch.Enabled) padOn=false;
+            padSwitch.Text=padOn?"手柄开":"手柄关";
+            SyncPad();
             game.Enabled=input && !viewOnly && screen.Picture!=null;
             relative.Enabled=game.Enabled;relative.Text=game.Relative?"相对":"绝对";
+        }
+        void SyncPad()
+        {
+            if(padReader!=null) padReader.Enable(padOn && screen.Focused && ContainsFocus);
+        }
+        void TogglePad()
+        {
+            padOn=!padOn;screen.Focus();RefreshControls();
         }
         void ToggleMute()
         {
@@ -448,6 +484,7 @@ namespace WaterTubeDesktop
         }
         void CloseSession()
         {
+            if(padReader!=null) {padReader.Dispose();padReader=null;}
             if(game!=null) {game.Dispose();game=null;}
             var link=current;current=null;
             if(link!=null) link.Dispose();

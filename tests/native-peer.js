@@ -293,6 +293,29 @@ test('file transfer requires distinct permission and a matching save receipt', a
   }), /未能保存/);
 });
 
+test('the final chunk cannot be cancelled while waiting for the save receipt', async t => {
+  for (const action of ['cancel', 'view', 'disconnect']) {
+    const peer = await start(t);
+    peer.frames.open();
+    peer.control.open();
+    await meta(peer, { type: 'approved', control: true, files: true });
+    const file = new File([Buffer.alloc(action === 'view' ? 40000 : 6)], 'finish.txt');
+    const done = peer.sendFile(file, (sent, size) => {
+      if (sent !== size) return;
+      const { transferId } = JSON.parse(peer.control.sent.at(-1)).payload;
+      assert.equal(peer.awaitingFileReceipt, true);
+      if (action === 'disconnect') return peer.close();
+      if (action === 'cancel') peer.cancelFile();
+      else peer.setViewOnly(true);
+      fileReply(peer, { type: 'file-saved', transferId });
+    });
+    if (action === 'disconnect') await assert.rejects(done, /可能已保存/);
+    else assert.equal((await done).type, 'file-saved');
+    assert.equal(peer.awaitingFileReceipt, false);
+    assert(!peer.control.sent.some(row => JSON.parse(row).payload?.type === 'file-cancel'));
+  }
+});
+
 test('reserved Windows device names are rejected before reading file data', async t => {
   const peer = await start(t);
   peer.frames.open();

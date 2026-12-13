@@ -29,6 +29,12 @@ jobs:
         run: npm test
       - name: Exercise WebRTC transport and backpressure
         run: npm run test:peer
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check Android and Windows streaming interoperability
+        run: npm run test:android-stream
       - name: Smoke Test Silent Windows Setup Installer
         run: |
           $tmpDir = Join-Path $env:RUNNER_TEMP "wt-install-test"
