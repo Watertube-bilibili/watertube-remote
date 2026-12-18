@@ -12,6 +12,17 @@ const path = require('node:path');
 const dist = path.resolve(__dirname, '..', 'dist');
 const archive = path.join(dist, 'WaterTube-Remote-Win64-Portable.zip');
 const setup = path.join(dist, 'WaterTube-Remote-Win64-Setup.exe');
+const lite = path.join(dist, 'WaterTube-Remote-Win64-Lite.zip');
+
+function withoutFonts(expected) {
+  const result = { ...expected };
+  for (const weight of ['Regular', 'Bold']) {
+    const name = 'fonts/HarmonyOS_Sans_SC_' + weight + '.ttf';
+    assert(Object.hasOwn(result, name), 'Offline package needs ' + name);
+    delete result[name];
+  }
+  return result;
+}
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function packageFiles(dir) {
@@ -67,6 +78,8 @@ function checkInstallerFailures(dir, run, expected) {
     try {
       if (!$install.Invoke($null, @($PWD.Path, $false))) { throw 'Expected an upgrade' }
       if ($lock) { throw 'Overwrote locked file' }
+      $hasFaces = $assembly.GetType('WaterTubeDesktop.AppFonts').GetMethod('HasInstalledFaces', [Reflection.BindingFlags]'NonPublic,Static')
+      Write-Output $hasFaces.Invoke($null, @())
     } catch {
       $reason = $_.Exception.GetBaseException()
       if (!$lock -or $reason -isnot [IO.IOException] -or !$reason.Message.Contains($env:WT_TEST_LOCK)) { throw }
@@ -78,12 +91,15 @@ function checkInstallerFailures(dir, run, expected) {
     upgrade(locked);
     assert.deepEqual(packageFiles(target), original, 'Partial upgrade with locked ' + locked);
   }
-  upgrade();
+  const systemFonts = upgrade().toString().trim();
+  assert.match(systemFonts, /^(True|False)$/);
   const result = packageFiles(target);
   assert.notEqual(result['Uninstall.exe'], original['Uninstall.exe']);
   assert.equal(fs.readFileSync(path.join(target, 'Uninstall.exe')).subarray(0, 2).toString(), 'MZ');
   delete result['Uninstall.exe'];
-  assert.deepEqual(result, { ...expected, 'data/user.txt': original['data/user.txt'] });
+  const deployed = systemFonts === 'True' ? withoutFonts(expected) : expected;
+  assert.deepEqual(result, { ...deployed, 'data/user.txt': original['data/user.txt'] });
+  console.log('[packaged-desktop] Installed font reuse: ' + systemFonts);
 }
 
 function verify(dir) {
@@ -129,6 +145,20 @@ function verify(dir) {
   run(desktop, ['--self-test'], installed);
   run(desktop, ['--render-preview=' + previews], installed);
   checkPreviews(previews);
+
+  const lean = path.join(dir, 'Lite desktop');
+  const litePreviews = path.join(dir, 'Lite previews');
+  fs.mkdirSync(lean);
+  assert(fs.statSync(lite).size < fs.statSync(archive).size / 3, 'Lite ZIP unexpectedly large');
+  run('tar.exe', ['-xf', lite, '-C', lean]);
+  const liteFiles = withoutFonts(expected);
+  assert.deepEqual(packageFiles(lean), liteFiles, 'Lite should differ only by the two font files');
+  const liteExe = path.join(lean, 'WaterTubeRemote.exe');
+  run(liteExe, ['--self-test'], lean);
+  run(liteExe, ['--render-preview=' + litePreviews], lean);
+  checkPreviews(litePreviews);
+  assert.deepEqual(packageFiles(lean), liteFiles, 'Lite wrote to the application directory');
+  console.log('[packaged-desktop] Lite archive, identical binaries, self-test and nine previews passed');
   assert.deepEqual(packageFiles(installed), expected, 'Running previews changed the installation');
   assert(!fs.existsSync(path.join(installed, 'data')), 'Preview created an app data directory');
   for (const root of [env.LOCALAPPDATA, env.APPDATA]) {

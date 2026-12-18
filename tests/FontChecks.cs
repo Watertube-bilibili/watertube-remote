@@ -23,13 +23,48 @@ internal static class FontChecks
         throw new Exception("Font conflict was ignored");
     }
 
+    static void CheckReuse(string root)
+    {
+        var none = new List<string>();
+        var full = UserFonts.Planned(root + "-new", none, false);
+        var slim = UserFonts.Planned(root + "-new", none, true);
+        Check(full.Count == 3 && slim.Count == 1 && slim.Contains(AppFonts.License),
+            "Fresh installs must include the license and keep fallback weights if needed");
+        foreach (string name in full)
+        {
+            string entry = "fonts/" + name;
+            Check(UserFonts.SkipWeight(entry, false, true) == (name != AppFonts.License) &&
+                !UserFonts.SkipWeight(entry, true, true) && !UserFonts.SkipWeight(entry, false, false),
+                "Incorrect payload selection: " + name);
+        }
+        Check(!UserFonts.SkipWeight("other/" + AppFonts.Bold, false, true), "Skipped unrelated file");
+        Check(UserFonts.Planned(root, none, false).Count == 0, "Claimed pre-existing user files");
+        Check(UserFonts.Planned(root, full, false).Count == 3, "Lost ownership on full upgrade");
+        string regular = Path.Combine(root, "fonts", AppFonts.Regular);
+        string bold = Path.Combine(root, "fonts", AppFonts.Bold);
+        UserFonts.RemoveOwned(root, AppFonts.Regular, none);
+        Check(File.Exists(regular), "Removed a user's matching font");
+        using (File.Open(regular, FileMode.Open, FileAccess.Read, FileShare.None))
+            UserFonts.RemoveOwned(root, AppFonts.Regular, full);
+        Check(File.Exists(regular), "Removed a locked font");
+        File.WriteAllText(bold, "custom");
+        ExpectConflict(() => UserFonts.CheckBundledCopy(bold));
+        UserFonts.RemoveOwned(root, AppFonts.Bold, full);
+        Check(File.ReadAllText(bold) == "custom", "Removed a modified font");
+        UserFonts.RemoveOwned(root, AppFonts.Regular, full);
+        Check(!File.Exists(regular) && File.Exists(Path.Combine(root, "fonts", AppFonts.License)),
+            "Failed to reclaim original weight or removed license");
+        Check(UserFonts.Planned(root, slim, true).Count == 1 &&
+            UserFonts.Planned(root, slim, false).Contains(AppFonts.Regular), "Repeated upgrade or fallback failed");
+    }
+
     static void Exercise(string temp)
     {
         bool installed = AppFonts.SystemInstalled;
         int reads = 0;
         AppFonts.Initialize(name => { ++reads; return Program.ReadPreviewFont(name); });
         Check(reads == (installed ? 0 : 2), "Incorrect preview font detection");
-        Check(AppFonts.SystemInstalled == installed, "Private load changed installation check");
+        Check(AppFonts.HasInstalledFaces() == installed, "Private load changed installation check");
         Check(AppFonts.FamilyName == AppFonts.Preferred, "Unexpected app family");
         using (var bold = AppFonts.Create(16, FontStyle.Bold, GraphicsUnit.Pixel))
             Check(bold.Name == AppFonts.Preferred && bold.Bold && bold.Unit == GraphicsUnit.Pixel, "Wrong bold font");
@@ -84,7 +119,8 @@ internal static class FontChecks
         AppFonts.Verify(AppFonts.Bold, File.ReadAllBytes(collision));
         AppFonts.Verify(AppFonts.License, File.ReadAllBytes(Path.Combine(target, "HarmonyOS_Sans_SC_WaterTube_LICENSE.txt")));
         ExpectConflict(write);
-        Console.WriteLine("Private fonts, extraction and isolated font registration passed. Existing family = " + installed);
+        CheckReuse(root);
+        Console.WriteLine("Private fonts, extraction, installed font reuse and isolated registration passed. Existing family = " + installed);
     }
 
     [STAThread]

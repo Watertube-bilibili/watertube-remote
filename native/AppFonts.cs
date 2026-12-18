@@ -25,11 +25,18 @@ namespace WaterTubeDesktop
             // Snapshot before the first private load, including setup's pre-install UI.
             try
             {
-                current = new FontFamily(Preferred);
-                SystemInstalled = true;
+                var family = new FontFamily(Preferred);
+                if (family.IsStyleAvailable(FontStyle.Regular) && family.IsStyleAvailable(FontStyle.Bold))
+                {
+                    current = family;
+                    SystemInstalled = true;
+                }
+                else family.Dispose();
             }
             catch (ArgumentException) { }
         }
+
+        internal static bool HasInstalledFaces() { return SystemInstalled; }
 
         // The installer also uses these checks before copying into the user's font store.
         internal static byte[] Verify(string file, byte[] bytes)
@@ -119,7 +126,8 @@ namespace WaterTubeDesktop
         {
             get
             {
-                Initialize(name => File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fonts", name)));
+                if (current == null)
+                    Initialize(name => File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fonts", name)));
                 return current;
             }
         }

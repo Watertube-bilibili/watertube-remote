@@ -223,7 +223,7 @@ namespace WaterTubeSetup
             _desktopCheck=Choice("桌面快捷方式",37,143);
             _startMenuCheck=Choice("添加到开始菜单",197,163);
             _launchCheck=Choice("完成后启动",392,118,vcReady);
-            _statusLabel=Caption(vcReady ? AppFonts.SystemInstalled ? "已检测到鸿蒙黑体" : "将为当前用户安装鸿蒙黑体" :
+            _statusLabel=Caption(vcReady ? AppFonts.HasInstalledFaces() ? "使用系统已有的鸿蒙黑体" : "将为当前用户安装鸿蒙黑体" :
                 "请先安装 Visual C++ x64 运行库",23,vcReady?294:282,239,30,Muted);
             if(!vcReady)
             {
@@ -457,9 +457,11 @@ namespace WaterTubeSetup
         public static long GetPayloadSize()
         {
             long bytes;
+            bool reuse = AppFonts.HasInstalledFaces();
             using (var uninstaller = Resource("Uninstall.exe")) bytes = uninstaller.Length;
             using (var zip = new ZipArchive(Resource("Payload.zip"), ZipArchiveMode.Read))
-                foreach (var entry in zip.Entries) bytes += entry.Length;
+                foreach (var entry in zip.Entries)
+                    if (!UserFonts.SkipWeight(entry.FullName, false, reuse)) bytes += entry.Length;
             return bytes;
         }
 
@@ -546,6 +548,7 @@ namespace WaterTubeSetup
 
         static bool InstallFiles(string root, bool extractOnly)
         {
+            bool reuse = !extractOnly && AppFonts.HasInstalledFaces();
             string exe = PayloadPath(root, "WaterTubeRemote.exe");
             string uninstaller = PayloadPath(root, "Uninstall.exe");
             bool upgrade = !extractOnly && File.Exists(exe);
@@ -556,8 +559,15 @@ namespace WaterTubeSetup
                 var files = new List<PayloadFile>();
                 foreach (var entry in zip.Entries)
                 {
-                    if (string.IsNullOrEmpty(entry.Name)) continue;
-                    files.Add(new PayloadFile(PayloadPath(root, entry.FullName), entry, upgrade));
+                    if (string.IsNullOrEmpty(entry.Name) || UserFonts.SkipWeight(entry.FullName, extractOnly, reuse)) continue;
+                    string destination = PayloadPath(root, entry.FullName);
+                    if (upgrade && UserFonts.IsBundled(entry.FullName) && File.Exists(destination))
+                    {
+                        // Unchanged copies need no write. Never overwrite a customized font or license.
+                        UserFonts.CheckBundledCopy(destination);
+                        continue;
+                    }
+                    files.Add(new PayloadFile(destination, entry, upgrade));
                 }
                 if (!extractOnly) files.Add(new PayloadFile(uninstaller, null, upgrade));
                 WritePayload(files);
@@ -570,6 +580,9 @@ namespace WaterTubeSetup
         {
             fontWarning = null;
             string root = NormalizeRoot(directory);
+            var previous = extractOnly ? null : UserFonts.Owned(root);
+            bool reuse = !extractOnly && AppFonts.HasInstalledFaces();
+            var bundled = extractOnly ? null : UserFonts.Planned(root, previous, reuse);
             bool upgrade = InstallFiles(root, extractOnly);
             if (extractOnly) return root;
 
@@ -597,8 +610,14 @@ namespace WaterTubeSetup
                 reg.SetValue("UninstallString", "\"" + uninstaller + "\"");
                 reg.SetValue("NoModify", 1);
                 reg.SetValue("NoRepair", 1);
+                reg.SetValue(UserFonts.Manifest, bundled.ToArray(), RegistryValueKind.MultiString);
             }
             fontWarning = UserFonts.Install(root);
+            if (upgrade && reuse)
+            {
+                UserFonts.RemoveOwned(root, AppFonts.Regular, previous);
+                UserFonts.RemoveOwned(root, AppFonts.Bold, previous);
+            }
             return root;
         }
 
@@ -646,6 +665,76 @@ namespace WaterTubeSetup
     // these copies independently of the application and its uninstaller.
     internal static class UserFonts
     {
+        internal const string Manifest = "BundledFontFiles";
+        static readonly string[] Bundle = { AppFonts.Regular, AppFonts.Bold, AppFonts.License };
+
+        internal static bool IsBundled(string path)
+        {
+            return Array.Exists(Bundle, name => string.Equals(path.Replace('\\','/'), "fonts/" + name,
+                StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal static bool SkipWeight(string path, bool extractOnly, bool reuse)
+        {
+            return reuse && !extractOnly && IsBundled(path) &&
+                !string.Equals(Path.GetFileName(path), AppFonts.License, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // An upgrade can target a portable or unrelated directory. Only the registered
+        // installation owns old copies, and only pre-manifest releases shipped all three.
+        internal static List<string> Owned(string root)
+        {
+            using (var reg = Registry.CurrentUser.OpenSubKey(Program.Registration))
+            {
+                if (reg != null && string.Equals(Convert.ToString(reg.GetValue("InstallLocation")), root,
+                    StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(root, "Uninstall.exe")) &&
+                    string.Equals(Convert.ToString(reg.GetValue("UninstallString")).Trim('"'),
+                        Path.Combine(root, "Uninstall.exe"), StringComparison.OrdinalIgnoreCase))
+                {
+                    var files = reg.GetValue(Manifest);
+                    if (files is string[]) return new List<string>((string[])files);
+                    string version = Convert.ToString(reg.GetValue("DisplayVersion"));
+                    if (files == null && (version == "1.4.0" || version == "1.5.0" || version == "1.6.0" || version == "1.6.1"))
+                        return new List<string>(Bundle);
+                }
+            }
+            return new List<string>();
+        }
+
+        internal static List<string> Planned(string root, List<string> previous, bool reuse)
+        {
+            var owned = new List<string>();
+            foreach (string name in Bundle)
+            {
+                string entry = "fonts/" + name;
+                if (SkipWeight(entry, false, reuse)) continue;
+                if (previous.Contains(name) || !File.Exists(Program.PayloadPath(root, entry))) owned.Add(name);
+            }
+            return owned;
+        }
+
+        internal static void CheckBundledCopy(string file)
+        {
+            if (new FileInfo(file).Length > 16 * 1024 * 1024)
+                throw new InvalidDataException("字体文件与原件不符，已保留已有文件。");
+            AppFonts.Verify(Path.GetFileName(file), File.ReadAllBytes(file));
+        }
+
+        internal static void RemoveOwned(string root, string name, List<string> owned)
+        {
+            if (!owned.Contains(name) || !Array.Exists(Bundle, item => item == name)) return;
+            try
+            {
+                string file = Program.PayloadPath(root, "fonts/" + name);
+                if (!File.Exists(file)) return;
+                CheckBundledCopy(file);
+                File.Delete(file);
+            }
+            catch (InvalidDataException) { /* preserve modified files */ }
+            catch (IOException) { /* preserve locked files and links */ }
+            catch (UnauthorizedAccessException) { }
+        }
+
         const string FontKey = @"Software\Microsoft\Windows NT\CurrentVersion\Fonts";
         static readonly string[] Entries = {
             AppFonts.Preferred + " (TrueType)", AppFonts.Preferred + " Bold (TrueType)"
@@ -655,7 +744,7 @@ namespace WaterTubeSetup
         {
             try
             {
-                if (AppFonts.SystemInstalled) return null;
+                if (AppFonts.HasInstalledFaces()) return null;
                 string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 if (string.IsNullOrEmpty(local)) throw new IOException("找不到当前用户的字体目录。");
                 string folder = Path.Combine(local, "Microsoft", "Windows", "Fonts");
@@ -686,7 +775,7 @@ namespace WaterTubeSetup
                 if (exists(entry)) throw new IOException("已保留现有字体注册项。");
 
             Program.CheckLocalPath(folder);
-            var files = new[] { AppFonts.Regular, AppFonts.Bold, AppFonts.License };
+            var files = Bundle;
             var paths = new string[files.Length];
             var copies = new byte[files.Length][];
             // Verify both weights and the original license before making any changes.
@@ -767,12 +856,19 @@ namespace WaterTubeSetup
                 catch (ArgumentException) { /* already closed */ }
                 if (File.Exists(exe)) Program.EnsureClosed(exe);
                 var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var fonts = UserFonts.Owned(root);
                 using (var reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("InstalledFiles")))
                 {
                     string name;
                     while ((name = reader.ReadLine()) != null)
                     {
                         if (name.Length == 0) continue;
+                        if (UserFonts.IsBundled(name))
+                        {
+                            UserFonts.RemoveOwned(root, Path.GetFileName(name), fonts);
+                            directories.Add(Path.Combine(root, "fonts"));
+                            continue;
+                        }
                         string file = Program.PayloadPath(root, name);
                         if (File.Exists(file)) File.Delete(file);
                         for (string dir = Path.GetDirectoryName(file); dir.Length > root.Length; dir = Path.GetDirectoryName(dir))
@@ -794,8 +890,9 @@ namespace WaterTubeSetup
                 ordered.Add(root);
                 foreach (var dir in ordered)
                 {
-                    try { Directory.Delete(dir, false); }
+                    try { Program.CheckLocalPath(dir); Directory.Delete(dir, false); }
                     catch (IOException) { /* absent or still holds user files */ }
+                    catch (UnauthorizedAccessException) { /* keep protected directories */ }
                 }
                 Ask("卸载完成","水管远控已卸载，个人设置和下载文件已保留。",NoticeKind.Done);
                 return 0;

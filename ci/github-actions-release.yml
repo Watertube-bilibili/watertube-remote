@@ -51,6 +51,7 @@ jobs:
           path: |
             dist/WaterTube-Remote-Win64-Setup.exe
             dist/WaterTube-Remote-Win64-Portable.zip
+            dist/WaterTube-Remote-Win64-Lite.zip
             dist/WaterTube-Remote-Web.zip
             dist/WaterTube-Server-Standalone.zip
             dist/SHA256SUMS.txt

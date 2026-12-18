@@ -50,6 +50,8 @@ namespace WaterTubeDesktop
         SignalSocket socket;
         Session active;
         string networkState = "仅手动配对";
+        // Heartbeats and --check-server run without constructing the network page.
+        string serverLatency = "";
         string OfflineLabel {get {return network.Discovering?"仅局域网":"仅手动配对";}}
         bool sharing, authenticated, registered, skipNext, hostUpdatePending;
         bool OptionalPin { get { return skipNext || cfg.PinOff; } }
@@ -85,7 +87,7 @@ namespace WaterTubeDesktop
             {
                 Application.DoEvents();
                 if (authenticated && !sent) { sent=true;PingServer(); }
-                if (sent && serverResult.Text!="") return 0;
+                if (sent && serverLatency!="") return 0;
                 Thread.Sleep(15);
             }
             return 3;
@@ -327,8 +329,9 @@ namespace WaterTubeDesktop
                     break;
                 case "pong":
                     lastPong = DateTime.UtcNow;
-                    serverResult.Text = "信令往返延迟  " + Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - (long)JsonHelper.Dbl(msg,"ts",0)) + " ms";
-                    if(consoleLog!=null) consoleLog(serverResult.Text);
+                    serverLatency = "信令往返延迟  " + Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - (long)JsonHelper.Dbl(msg,"ts",0)) + " ms";
+                    if(serverResult!=null) serverResult.Text=serverLatency;
+                    if(consoleLog!=null) consoleLog(serverLatency);
                     break;
                 case "peers-list":
                     online.Clear();

@@ -10,6 +10,7 @@ const pkg = require('../package.json');
 
 const dist = path.join(root, 'dist');
 const winZip = 'WaterTube-Remote-Win64-Portable.zip';
+const liteZip = 'WaterTube-Remote-Win64-Lite.zip';
 const setup = 'WaterTube-Remote-Win64-Setup.exe';
 const serverZip = 'WaterTube-Server-Standalone.zip';
 const webZip = 'WaterTube-Remote-Web.zip';
@@ -66,8 +67,12 @@ function packageWindows(stage) {
   for (const item of ['README.md', 'DESIGN.md', 'PRODUCT.md', 'deploy/SETUP.md', 'icon.svg']) {
     copy(path.join(root, item), path.join(payload, item));
   }
-  stageFonts(payload);
   stagePeerRuntime(payload);
+  // The same binary, runtime and notices ship in both editions. Only the
+  // offline package embeds font files. Lite resolves installed fonts locally.
+  copy(path.join(root, 'public', 'fonts', 'LICENSE.txt'), path.join(payload, 'fonts', 'LICENSE.txt'));
+  zipFolder(payload, path.join(stage, liteZip));
+  stageFonts(payload);
   zipFolder(payload, path.join(stage, winZip));
 
   const manifest = path.join(stage, 'installed-files.txt');
@@ -103,7 +108,7 @@ function buildAll() {
     zipFolder(web, path.join(stage, webZip));
 
     const sums = [];
-    for (const name of [setup, winZip, webZip, serverZip]) {
+    for (const name of [setup, winZip, liteZip, webZip, serverZip]) {
       const file = path.join(stage, name);
       sums.push(createHash('sha256').update(fs.readFileSync(file)).digest('hex') + '  ' + name);
       copy(file, path.join(dist, name));

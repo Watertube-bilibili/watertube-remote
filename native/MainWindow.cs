@@ -246,9 +246,9 @@ namespace WaterTubeDesktop
                 int index=i;
                 nav[i]=ButtonFor(rail,pages[i],glyphs[i],()=>ChangePage(index),"nav");
                 Place(nav[i],10,74+(i==0?0:i+1)*42,126,37);
-                page[i]=new BufferedPanel {Visible=false};
-                Controls.Add(page[i]);
             }
+            page[0]=new BufferedPanel {Visible=false};
+            Controls.Add(page[0]);
             streamButton=ButtonFor(rail,"局域网串流","\uE7F4",OpenLanStream,"nav","在独立窗口打开局域网串流");
             streamButton.Name="lanStream";
             Place(streamButton,10,116,126,37);
@@ -256,7 +256,7 @@ namespace WaterTubeDesktop
             toTray=ButtonFor(rail,"收起到托盘","\uE74A",()=>HideToTray(),"nav","收起到托盘，保持后台运行");
             theme=ButtonFor(rail,"深色模式","\uE708",()=>{cfg.Theme=Ink.Night?"pearl":"twilight";Save();ApplyTheme();},"nav");
             version=Caption(rail,"v"+AppVersion+"  Windows x64",11,false,true);
-            fontCredit=Caption(rail,"字体  HarmonyOS Sans",11,false,true);
+            fontCredit=Caption(rail,AppFonts.FamilyName==AppFonts.Preferred?"字体  HarmonyOS Sans":"字体  系统回退",11,false,true);
             header=new BufferedPanel();Controls.Add(header);
             title=Caption(header,"",21,true);
             manual=ButtonFor(header,"网页配对","\uE774",OpenManual,"subtle","用网页、手机或 Mac 生成的邀请配对");
@@ -297,10 +297,24 @@ namespace WaterTubeDesktop
             approval=Caption(devices,"",13,true);
             accept=ButtonFor(devices,"允许本次连接","",Approve,"primary");
             deny=ButtonFor(devices,"拒绝","",()=>End("已拒绝连接",true),"danger");
-            BuildTools();
         }
 
-        void BuildTools()
+        // A tray-only session never needs the secondary controls or their menus.
+        // Keep each page once visited so switching tabs preserves unsaved edits.
+        void EnsurePage(int index)
+        {
+            if(page[index]!=null) return;
+            int first=palette.Count;
+            page[index]=new BufferedPanel {Visible=false};
+            Controls.Add(page[index]);
+            if(index==1) BuildWakePage();
+            else if(index==2) BuildNetworkPage();
+            else BuildSettingsPage();
+            for(int i=first;i<palette.Count;i++) palette[i]();
+            RefreshToolState();
+        }
+
+        void BuildWakePage()
         {
             wake=Sheet(page[1],"局域网唤醒");
             Place(Caption(wake,"设备名称",13,false,true),18,45,132,23);
@@ -310,6 +324,10 @@ namespace WaterTubeDesktop
             wakeButton=ButtonFor(wake,"保存并唤醒","",Wake,"primary");
             saved=Rows(wake);saved.DoubleClick+=(s,e)=>{int i=saved.SelectedIndex; if(i>=0){wolName.Value=Field(cfg.WolDevices[i],"name");wolMac.Value=Field(cfg.WolDevices[i],"mac");Wake();}};
             RefreshWol();
+        }
+
+        void BuildNetworkPage()
+        {
             netBox=Sheet(page[2],"信令服务");
             Place(Caption(netBox,"中转无需开启局域网。局域网或 P2P 直连可能触发 Windows 联网提示。",12,false,true),18,40,524,23);
             Place(Caption(netBox,"服务器地址   ·   wss://remote.example.com/ws"),18,74,465,22);
@@ -324,7 +342,7 @@ namespace WaterTubeDesktop
             fingerprint=Input(netBox,"证书指纹",100,false,ApplyServer);fingerprint.Value=cfg.CertPin;
             Place(ButtonFor(netBox,"保存并连接","",ApplyServer,"primary"),18,293,126,37);
             Place(ButtonFor(netBox,"测试延迟","",PingServer,"subtle"),154,293,108,37);
-            serverResult=Caption(netBox,"",13,false,true);
+            serverResult=Caption(netBox,serverLatency,13,false,true);
             preferRelay=Check(netBox,"连接时优先使用 TCP 中转",346,cfg.PreferRelay,v=>cfg.PreferRelay=v);
             lanSwitch=Check(netBox,"启用局域网发现与连接",346,cfg.LanEnabled,v=>
             {
@@ -336,6 +354,10 @@ namespace WaterTubeDesktop
             tips.SetToolTip(lanSwitch,"同一网络的两台电脑都要开启。发现使用 UDP 8788，共享期间另用 TCP 8789");
             tips.SetToolTip(preferRelay,"仅用于支持 TCP 中转的服务器。未勾选时优先尝试 P2P 直连");
             Place(lanSwitch,274,346,255,30);
+        }
+
+        void BuildSettingsPage()
+        {
             access=Sheet(page[3],"共享权限");
             control=Check(access,"允许操作键盘和鼠标",48,cfg.AllowControl,v=>cfg.AllowControl=v);
             files=Check(access,"允许接收文件",86,cfg.AllowFiles,v=>cfg.AllowFiles=v);
@@ -446,7 +468,7 @@ namespace WaterTubeDesktop
             { Notice("请填写完整的 SHA-256 证书指纹，或在使用公认 CA 证书时留空"); return; }
             cfg.CertPin=url==""?"":digest;fingerprint.Value=cfg.CertPin;
             cfg.CustomWsUrl=url;cfg.CustomToken=url==""?"":token.Value.Trim();token.Value=cfg.CustomToken;
-            bool savedServer=Save();serverResult.Text="";Reconnect();if(savedServer) Notice(url==""?"已清除服务器配置，当前"+OfflineLabel:"已保存服务器配置");
+            bool savedServer=Save();serverResult.Text=serverLatency="";Reconnect();if(savedServer) Notice(url==""?"已清除服务器配置，当前"+OfflineLabel:"已保存服务器配置");
         }
         async void CheckUpdate()
         {
@@ -472,6 +494,7 @@ namespace WaterTubeDesktop
             try
             {
                 int old=tab;
+                EnsurePage(index);
                 tab=index;
                 if(index<2 && devices.Parent!=page[index]) devices.Parent=page[index];
                 title.Text=pages[index];feedback.Text="";
@@ -547,6 +570,14 @@ namespace WaterTubeDesktop
             RefreshState();
         }
 
+        void RefreshToolState()
+        {
+            if(lanSwitch!=null) preferRelay.Enabled=lanSwitch.Enabled=!Busy;
+            if(pinPreference==null) return;
+            pinPreference.Text="临时密码    "+(skipNext?"下次免密码":cfg.PinOff?"已关闭":"已开启")+"    ▾";
+            pinPreference.Enabled=control.Enabled=files.Enabled=handoff.Enabled=!Busy;
+        }
+
         void RefreshState()
         {
             bool incoming=active!=null && active.Host;
@@ -557,10 +588,9 @@ namespace WaterTubeDesktop
             pause.Glyph=hosting&&active.Paused?"\uE768":"\uE769";
             pinLabel.Text=hosting?"共享状态   ·   "+active.Route:"临时密码";
             pass.Text=hosting?(active.Paused?"已暂停":"共享中"):OptionalPin?(skipNext?"下次免密码":"已关闭"):!sharing?"••••••":pin;
-            pinPreference.Text="临时密码    "+(skipNext?"下次免密码":cfg.PinOff?"已关闭":"已开启")+"    ▾";
             pinMode.Text=OptionalPin?"启用密码":"密码选项  ▾";
             manual.Enabled=!Busy;
-            pinMode.Enabled=pinPreference.Enabled=!Busy;
+            pinMode.Enabled=!Busy;
             bool deviceCodes=network.Listening || registered;
             if(hosting) localStatus.Text="对方  "+active.Name;
             else if(!sharing) localStatus.Text=cfg.CustomWsUrl.Length==0 && !network.Discovering?
@@ -573,7 +603,7 @@ namespace WaterTubeDesktop
             share.Mode=sharing?"danger":"subtle";
             share.Enabled=incoming||!Busy;
             rotate.Visible=!OptionalPin;rotate.Enabled=sharing&&!Busy;
-            control.Enabled=files.Enabled=handoff.Enabled=preferRelay.Enabled=lanSwitch.Enabled=!Busy;
+            RefreshToolState();
             status.Text=active!=null&&active.Approved?active.Route+"  ·  断开":networkState;
             status.Glyph=active!=null&&active.Approved?"\uE711":"\uE839";
             status.Mode=active!=null&&active.Approved?"danger":"";
@@ -607,7 +637,22 @@ namespace WaterTubeDesktop
             header.SetBounds(P(left),P(top+10),P(full),P(40));Place(title,0,0,178,40);
             Place(manual,full-300,3,106,34);Place(status,full-186,3,146,34);Place(header.Controls["full"],full-34,3,34,34);
             Place(feedback,left,top+room+62,full,24);
-            foreach(var p in page) p.SetBounds(P(left),P(top+60),P(full),P(room));
+            page[tab].SetBounds(P(left),P(top+60),P(full),P(room));
+            if(tab==2)
+            {
+                Place(netBox,0,0,full,Math.Min(room,400));
+                Place(ws,18,100,full-36,36);Place(token,18,170,full-36,36);Place(fingerprint,18,240,full-36,36);Place(serverResult,274,293,full-292,37);
+                return;
+            }
+            if(tab==3)
+            {
+                Place(access,0,0,col,Math.Min(400,room));Place(options,col+gap,0,col2,Math.Min(400,room));
+                Place(pinPreference,18,172,col-36,36);
+                int buttonWidth=(col2-74)/2;
+                for(int i=0;i<preferences.Length;i++)
+                    Place(preferences[i],i%2==0?18:26+buttonWidth,246+i/2*46,i%2==0?buttonWidth:col2-44-buttonWidth,36);
+                return;
+            }
             // Leave enough vertical space for two complete device rows at minimum height.
             int boxHeight=Math.Min(310,room-120);
             Place(identity,0,0,col,boxHeight);Place(remote,col+gap,0,col2,boxHeight);
@@ -629,18 +674,12 @@ namespace WaterTubeDesktop
             list.SetBounds(P(16),P(40),P(full-32),rows*list.ItemHeight);
             Place(empty,18,39,full-36,dh-49);
             Place(approval,18,0,full-240,dh);Place(accept,full-212,(dh-38)/2,116,38);Place(deny,full-88,(dh-38)/2,70,38);
+            if(tab!=1) return;
             int nameWidth=(full-200)/2;
             Place(wake,0,room-190,full,190);
             saved.SetBounds(P(18),P(120),P(full-36),2*saved.ItemHeight);
             Place(wolName,18,71,nameWidth,36);Place(macLabel,30+nameWidth,45,165,23);
             Place(wolMac,30+nameWidth,71,full-nameWidth-178,36);Place(wakeButton,full-136,71,118,36);
-            Place(netBox,0,0,full,Math.Min(room,400));
-            Place(ws,18,100,full-36,36);Place(token,18,170,full-36,36);Place(fingerprint,18,240,full-36,36);Place(serverResult,274,293,full-292,37);
-            Place(access,0,0,col,Math.Min(400,room));Place(options,col+gap,0,col2,Math.Min(400,room));
-            Place(pinPreference,18,172,col-36,36);
-            int buttonWidth=(col2-74)/2;
-            for(int i=0;i<preferences.Length;i++)
-                Place(preferences[i],i%2==0?18:26+buttonWidth,246+i/2*46,i%2==0?buttonWidth:col2-44-buttonWidth,36);
         }
 
         public void RenderPreviewSnapshots(string dir)

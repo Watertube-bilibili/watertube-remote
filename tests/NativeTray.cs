@@ -93,6 +93,7 @@ namespace WaterTubeDesktop
                 Require(!form.sharing && !form.trayStopSharing.Enabled,"Stop sharing via tray failed");
 
                 int preferenceCount=0;
+                form.ChangePage(3);
                 foreach(Control item in form.options.Controls)
                 {
                     var option=item as CheckBox;

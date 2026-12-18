@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the seven public builds, then stage them and SHA256SUMS.txt in a clean directory."""
+"""Verify the public builds, then stage them and SHA256SUMS.txt in a clean directory."""
 import argparse
 import hashlib
 import json
@@ -19,11 +19,13 @@ PACKAGE = json.loads((ROOT / "package.json").read_bytes())
 VERSION = PACKAGE["version"]
 SETUP = "WaterTube-Remote-Win64-Setup.exe"
 PORTABLE = "WaterTube-Remote-Win64-Portable.zip"
+LITE = "WaterTube-Remote-Win64-Lite.zip"
 WEB = "WaterTube-Remote-Web.zip"
 SERVER = "WaterTube-Server-Standalone.zip"
 ANDROID = "WaterTube-Remote-Android.apk"
 MAC = {"WaterTube-Remote-macOS-arm64.zip": 0x0100000C, "WaterTube-Remote-macOS-x64.zip": 0x01000007}
-FILES = sorted([SETUP, PORTABLE, WEB, SERVER, ANDROID, *MAC])
+WINDOWS = sorted([SETUP, PORTABLE, LITE])
+FILES = sorted([*WINDOWS, WEB, SERVER, ANDROID, *MAC])
 SUMS = "SHA256SUMS.txt"
 ASSETS = {"index.html", "styles.css", "icon.svg", "manifest.webmanifest", "js/app.js", "js/native-peer.js"}
 FONTS = {
@@ -229,11 +231,11 @@ def check_mac(z, cpu):
     return runtime | {app + "package.json", app + "main.cjs"} | check_assets(z, app + "public/", True)
 
 
-def verify(stage):
+def verify(stage, files):
     setup = (stage / SETUP).read_bytes()
     check_windows(setup, SETUP)
     require((stage / PORTABLE).read_bytes() in setup, "Installer does not embed the public portable ZIP")
-    for name in FILES:
+    for name in files:
         if name == SETUP:
             continue
         with ZipFile(stage / name) as z:
@@ -250,6 +252,10 @@ def verify(stage):
                             f"{name}: unexpected symlink")
             if name in MAC:
                 expected = check_mac(z, MAC[name])
+            elif name == LITE:
+                with ZipFile(stage / PORTABLE) as full:
+                    expected = {e.filename for e in full.infolist() if not e.is_dir() and not e.filename.endswith(".ttf")}
+                    require(all(full.read(path) == z.read(path) for path in expected), "Lite files differ from full build")
             elif name == WEB:
                 expected = check_assets(z, "")
             else:
@@ -265,44 +271,45 @@ def verify(stage):
             require(z.testzip() is None, f"{name}: ZIP integrity failure")
 
 
-def check_output(output):
+def check_output(output, files):
     require(not output.is_symlink() and not getattr(output, "is_junction", lambda: False)()
             and output.resolve() != DIST.resolve(), "Use a separate release directory")
     if output.exists():
-        require(output.is_dir() and all(p.name in [*FILES, SUMS] and not p.is_symlink() and p.is_file()
+        require(output.is_dir() and all(p.name in [*files, SUMS] and not p.is_symlink() and p.is_file()
                                         for p in output.iterdir()), "Output contains non-release entries")
 
 
-def publish(output):
-    check_output(output)
+def publish(output, files=FILES):
+    check_output(output, files)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".verify-") as tmp:
         stage = Path(tmp)
-        for name in FILES:
+        for name in files:
             source = DIST / name
             require(not source.is_symlink() and source.is_file(), f"Expected a regular public build: {name}")
             shutil.copyfile(source, stage / name)
-        verify(stage)
+        verify(stage, files)
         lines = []
-        for name in FILES:
+        for name in files:
             digest = hashlib.sha256()
             with (stage / name).open("rb") as stream:
                 for block in iter(lambda: stream.read(1024 * 1024), b""):
                     digest.update(block)
             lines.append(f"{digest.hexdigest()}  {name}\n")
         (stage / SUMS).write_bytes("".join(lines).encode("ascii"))
-        check_output(output)
+        check_output(output, files)
         output.mkdir(exist_ok=True)
-        for name in [*FILES, SUMS]:
+        for name in [*files, SUMS]:
             (stage / name).replace(output / name)
-    print(f"Verified {len(FILES)} public builds for v{VERSION} in {output}")
+    print(f"Verified {len(files)} public builds for v{VERSION} in {output}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help=f"dedicated release directory, e.g. dist/v{VERSION}")
+    parser.add_argument("--windows-only", action="store_true", help="check the three Windows packages only")
     args = parser.parse_args()
     try:
-        publish(args.output)
+        publish(args.output, WINDOWS if args.windows_only else FILES)
     except (ValueError, OSError, KeyError, IndexError, struct.error, BadZipFile) as error:
         parser.exit(1, f"Release verification failed: {error}\n")

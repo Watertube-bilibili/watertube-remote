@@ -18,6 +18,7 @@ namespace WaterTubeDesktop
                 {
                     app.StartNetwork();
                     var lan=app.network;
+                    app.ChangePage(2);
                     Require(!lan.Discovering && !lan.Listening && !app.lanSwitch.Checked &&
                         app.networkState=="仅手动配对","Unexpected listeners on initial launch");
                     app.UpdateSharing();
@@ -110,7 +111,17 @@ namespace WaterTubeDesktop
         {
             string id="123456711";
             authenticated=true;
+            HandleSignalMessage(new Packet{{"type","pong"},{"ts",DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}});
+            Require(serverLatency!="" && netBox==null,"Heartbeat opened network settings");
             var first=pending=new ConnectionRequest(id,"444444");
+            ChangePage(2);
+            Require(serverResult.Text==serverLatency && !lanSwitch.Enabled && !preferRelay.Enabled,
+                "First network visit lost latency or enabled busy settings");
+            ws.Value="wss://example.invalid/";
+            ChangePage(0);
+            ChangePage(2);
+            Require(ws.Value=="wss://example.invalid/" && cfg.CustomWsUrl=="","Tab switch lost or saved an edit");
+            ChangePage(0);
             QueueRequest(first);
             Reject("cancel");
             var retry=pending=new ConnectionRequest(id,"555555");

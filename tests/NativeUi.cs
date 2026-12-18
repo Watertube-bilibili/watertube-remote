@@ -57,6 +57,12 @@ namespace WaterTubeDesktop
                     form.ChoosePasswordOption(2);
                     Require(form.cfg.PinOff && !form.skipNext && form.pinMode.Text=="启用密码",
                         "Always-off menu failed");
+                    Require(form.page[1]==null && form.page[2]==null && form.page[3]==null,
+                        "Initial password actions constructed secondary pages");
+                    form.ChangePage(3);
+                    Require(form.page[1]==null && form.page[2]==null && form.files.Checked &&
+                        form.pinPreference.Text.Contains("已关闭") && form.files.ForeColor==Ink.Text && Ink.Night,
+                        "First settings visit lost theme or permissions, or constructed unrelated tabs");
                     Require(DesktopConfig.Load(path).PinOff,"Always-off was not saved");
                 }
                 finally {form.Close();}

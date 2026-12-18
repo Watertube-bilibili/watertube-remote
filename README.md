@@ -1,6 +1,6 @@
-# 水管远控 · WaterTube Remote 1.6.1
+# 水管远控 · WaterTube Remote 1.6.2
 
-**1.6.1**　Windows 的密码选项、托盘、输入框右键、远控悬浮栏和串流下拉菜单统一使用鸿蒙黑体与圆角控件。菜单跟随浅色或深色主题。安装界面也已更新。升级前请从托盘退出旧版，便携版可覆盖解压到原目录，保留 data 里的设备码和设置。
+**Windows 1.6.2**　新增约 2.9 MiB 的轻量便携版。它与完整便携版共用同一份程序和 P2P 运行库，解压后约 7.1 MiB。安装程序会复用系统里的鸿蒙黑体。设备列表、网络和设置页等到第一次进入时才加载。其他平台继续使用 1.6.1。
 
 从 Windows、Mac、Android 或浏览器连接一台有人确认的 Windows 电脑。Windows 主界面用 WinForms 实现，双击即可启动。默认关闭共享、远端键鼠、文件接收和接力。
 
@@ -10,13 +10,15 @@
 
 | 平台 | 发行文件 | 可以做什么 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-Win64-Setup.exe) 或 [便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网串流、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
+| Windows 10 / 11 x64 | [轻量便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.2/WaterTube-Remote-Win64-Lite.zip) · [安装程序](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.2/WaterTube-Remote-Win64-Setup.exe) · [完整便携版](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.2/WaterTube-Remote-Win64-Portable.zip) | 控制和被控、局域网串流、局域网发现、P2P、TURN、TCP 中转、文件接收、接力 |
 | macOS 13+ | [Apple 芯片](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-macOS-arm64.zip) 或 [Intel](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-macOS-x64.zip) | 控制 Windows，支持手动配对、P2P 和 UDP TURN |
 | Android 8.0+ | [APK](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-Android.apk) | 接收 Windows 游戏串流、常规控制，建议更新 Android System WebView |
 | Web | [在线使用](https://watertube-bilibili.github.io/watertube-remote/) 或 [静态文件](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Remote-Web.zip) | 支持 WebRTC 数据通道的现代浏览器，控制 Windows |
 | 自建服务 | [服务端 ZIP](https://github.com/Watertube-bilibili/watertube-remote/releases/download/v1.6.1/WaterTube-Server-Standalone.zip) | Node.js 20+，含信令、可选 TCP 中转和部署脚本 |
 
 Windows 需要 .NET Framework 4.8 和 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。便携版请完整解压再运行 `WaterTubeRemote.exe`。Windows 应用未做代码签名。Mac 包没有 Apple Developer ID 签名或公证，系统可能限制首次运行。Android 包已签名。可对照发行页 `SHA256SUMS.txt` 检查下载内容。
+
+**切换到轻量版**　先从托盘选择「退出水管远控」，把轻量包解压到新文件夹。需要保留本机设备码和设置时，将旧目录的 `data` 复制到新目录，在同一 Windows 账户中运行。覆盖旧版解压会留下原有的字体文件。
 
 **从 1.2 升级**　请让两端和自建服务器同时升级到 1.3。旧的远程 `ws://` 地址和旧版控制权限不会自动生效。此次发布面向 Windows x64，不提供 Win7 包。公开下载不含共享服务器账号、地址或令牌。
 
@@ -45,7 +47,7 @@ Windows 需要 .NET Framework 4.8 和 [Visual C++ x64 运行库](https://aka.ms/
 
 本软件使用 HarmonyOS Sans SC，字体版权归华为及相应权利人所有。常规和粗体文件随软件按原样分发，受[字体许可](https://github.com/Watertube-bilibili/watertube-remote/blob/main/public/fonts/LICENSE.txt)约束。包内保留许可原文。
 
-Windows 安装器检测到已有该字体族时跳过安装，缺少时默认仅为当前用户安装。若注册受限，程序可读取随附字体。便携版无需安装字体，请保留 fonts 目录。网页、Android 和 macOS 使用本地字体或随包字体。系统窗口标题、系统菜单与图标由平台绘制。
+Windows 轻量便携版优先使用系统已有的鸿蒙黑体。缺少字体时回退到系统中文字体，不会联网下载。需要离线自带鸿蒙黑体时，请选完整便携版或安装程序。安装器检测到系统已有常规和粗体时会省去两份重复文件，缺少时默认仅为当前用户安装，并保留内置字体供回退。网页、Android 和 macOS 使用本地字体或随包字体。
 
 ## 第一次连接
 
